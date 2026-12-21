@@ -63,7 +63,7 @@ mkdir -p reports
   - 预打包镜像已包含部署与全部测试所需的两个镜像（`model-tester-app:local` 与 `model-tester-qa:local`，覆盖 `model-tester`、`qa` 和 `mock-ingress` 全部 3 个服务），下载并导入后无需拉取基础镜像，也无需执行 `build`：
     ```bash
     # 在目标机仓库根目录下载预打包镜像并导入 Docker：
-    curl -fSL -o model-tester-images.tar.gz https://artifact.example.com/model-tester-images.tar.gz
+    curl -fSL -o model-tester-images.tar.gz https://wanm.oss-cn-beijing.aliyuncs.com/data/model-tester-images.tar.gz
     docker load -i model-tester-images.tar.gz
     ```
   - 若使用自有镜像仓库，也可在 `.local` 中直接配置 `MODEL_TESTER_APP_IMAGE` 和 `MODEL_TESTER_QA_IMAGE` 跳过构建。
