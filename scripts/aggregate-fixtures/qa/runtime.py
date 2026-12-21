@@ -9,7 +9,7 @@ from urllib.request import Request
 from fixture_db import FIXTURES, FixtureConflict
 from .client import Blocked, OPENER
 from .experience import run_experience
-from .local import failure_contrast, mock_errors, seed, wait_ready
+from .local import admin_headers, failure_contrast, mock_errors, seed, wait_ready
 from .probes import actual_routes, invoke, metrics, mock_smoke, verify_case
 from .schema import STRATEGIES
 
@@ -117,10 +117,10 @@ def _http_fixture_payload(code, model, first, total, fail):
     }
 
 
-def _mocker_api(app, path='', method='GET', body=None):
+def _mocker_api(app, path='', method='GET', body=None, env=None):
     """调用 Model Tester 管理接口 /api/mockers，并校验 ResponseMessage.status。"""
     data = json.dumps(body, ensure_ascii=False).encode('utf-8') if body is not None else None
-    headers = {'Accept': 'application/json'}
+    headers = {'Accept': 'application/json', **admin_headers(env)}
     if data is not None:
         headers['Content-Type'] = 'application/json'
     req = Request(app + '/api/mockers' + path, data=data, headers=headers, method=method)
@@ -144,10 +144,10 @@ def _diff_http_fixture(actual, expected):
     return [key for key in keys if actual.get(key) != expected.get(key)]
 
 
-def seed_http_fixtures(app, report, mode, probe=True):
+def seed_http_fixtures(app, report, mode, probe=True, env=None):
     """宿主机模式下通过 /api/mockers 幂等初始化或校验 5 个聚合夹具，再执行 Mock 冒烟测试。"""
-    wait_ready(app)
-    existing = {str(item.get('code')): item for item in (_mocker_api(app) or []) if isinstance(item, dict)}
+    wait_ready(app, env)
+    existing = {str(item.get('code')): item for item in (_mocker_api(app, env=env) or []) if isinstance(item, dict)}
     counts = dict(created=0, matched=0, missing=0, removed=0, matched_codes=[], created_codes=[])
     for fixture in FIXTURES:
         code = fixture[0]
@@ -158,13 +158,13 @@ def seed_http_fixtures(app, report, mode, probe=True):
             report.add('Model Tester', code, 'BLOCKED', str(err))
             raise Blocked('Model Tester fixture conflict; dependent operations stopped.') from None
         if mode == 'rollback' and found is not None:
-            _mocker_api(app, '/' + code, 'DELETE')
+            _mocker_api(app, '/' + code, 'DELETE', env=env)
             counts['removed'] += 1
         elif found is not None:
             counts['matched'] += 1
             counts['matched_codes'].append(code)
         elif mode == 'apply':
-            _mocker_api(app, '', 'POST', expected)
+            _mocker_api(app, '', 'POST', expected, env=env)
             counts['created'] += 1
             counts['created_codes'].append(code)
         else:
@@ -183,7 +183,7 @@ def seed_http_fixtures(app, report, mode, probe=True):
     return None
 
 
-def http_failure_contrast(app):
+def http_failure_contrast(app, env=None):
     """宿主机模式下通过 /api/mockers/91002 注入单次可恢复故障并核验监控错误计数。"""
     fixture_b = next(f for f in FIXTURES if f[0] == '91002')
     normal = _http_fixture_payload(*fixture_b)
@@ -191,15 +191,15 @@ def http_failure_contrast(app):
 
     def inject(api, model, ident, hour, before, add):
         auth = {**api.headers, 'Authorization': 'Bearer ' + api.model_key}
-        current = {str(x.get('code')): x for x in (_mocker_api(app) or [])}.get('91002')
+        current = {str(x.get('code')): x for x in (_mocker_api(app, env=env) or [])}.get('91002')
         if not current or _diff_http_fixture(current, normal):
             raise Blocked('Fixture B changed; compare-and-set was refused.')
-        errors_before = mock_errors(app)
+        errors_before = mock_errors(app, env)
         has_failure = False
         injected = False
         index = 0
         try:
-            _mocker_api(app, '/91002', 'PUT', faulty)
+            _mocker_api(app, '/91002', 'PUT', faulty, env=env)
             injected = True
             for index in range(1, 9):
                 p = invoke(api.inference, model, False, auth)
@@ -208,7 +208,7 @@ def http_failure_contrast(app):
                     kind='call', primary=False, model=model, candidate=p['hit'], **metrics(p))
                 delta = 0
                 for _ in range(4):
-                    delta = mock_errors(app) - errors_before
+                    delta = mock_errors(app, env) - errors_before
                     if delta:
                         break
                     time.sleep(0.12)
@@ -223,7 +223,7 @@ def http_failure_contrast(app):
             restored = True
             if injected:
                 try:
-                    _mocker_api(app, '/91002', 'PUT', normal)
+                    _mocker_api(app, '/91002', 'PUT', normal, env=env)
                 except Blocked:
                     restored = False
             add('成功率故障注入', '恢复夹具 B', 'PASS' if restored else 'FAIL',
@@ -242,15 +242,15 @@ def seed_environment(env, report, mode, *, probe=True):
     """按运行环境自动选择夹具初始化通道：容器共享卷走 SQLite 事务，宿主机直跑走 HTTP 管理接口。"""
     if env.get('QA_IN_CONTAINER') == '1':
         return seed(env, report, mode, probe=probe)
-    return seed_http_fixtures(default_app_url(env), report, mode, probe=probe)
+    return seed_http_fixtures(default_app_url(env), report, mode, probe=probe, env=env)
 
 
 def build_failure_contrast(env, db):
     """按运行环境返回对应的可恢复故障注入器。"""
     app = default_app_url(env)
     if db is not None:
-        return failure_contrast(db, app)
-    return http_failure_contrast(app)
+        return failure_contrast(db, app, env)
+    return http_failure_contrast(app, env)
 
 
 def run_strategy_suite(api, manager, aggregates, children, *, samples=None, fault, experience_contrast, report,

@@ -7,8 +7,9 @@ from unittest import TestCase, mock
 
 import init_platform_data
 import run_aggregate_strategy_test
+from qa.local import ADMIN_TOKEN_HEADER, admin_headers, mock_errors, wait_ready
 from qa.report import Report
-from qa.runtime import default_reports_dir, load_runtime_env, resolve_strategy_samples
+from qa.runtime import _mocker_api, default_reports_dir, load_runtime_env, resolve_strategy_samples
 from qa.schema import STRATEGIES
 
 
@@ -39,6 +40,53 @@ class RuntimeAndReportOutputTest(TestCase):
             local_file.write_text('B=from_local\nC=from_local\n', encoding='utf-8')
             loaded = load_runtime_env(env_file=env_file, local_file=local_file, base_env={'C': 'from_proc'})
             self.assertEqual((loaded['A'], loaded['B'], loaded['C']), ('from_env', 'from_local', 'from_proc'))
+
+    def test_admin_token_header_is_sent_only_to_management_api_routes(self):
+        self.assertEqual(admin_headers({}), {})
+        self.assertEqual(admin_headers({'MODEL_TESTER_ADMIN_TOKEN': '  '}), {})
+        self.assertEqual(admin_headers({'MODEL_TESTER_ADMIN_TOKEN': 'tok-123'}), {ADMIN_TOKEN_HEADER: 'tok-123'})
+
+        seen = []
+
+        class _Resp:
+            status = 200
+
+            def __init__(self, body):
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, *_args):
+                return self._body
+
+        def fake_open(req, timeout=None):
+            seen.append((req.full_url, dict(req.header_items())))
+            if req.full_url.endswith('/api/mockers'):
+                return _Resp(b'{"code":200,"success":true,"data":[]}')
+            if '/api/mocker-monitor/overview' in req.full_url:
+                return _Resp(b'{"code":200,"success":true,"data":{"totals":{"errorCount":2}}}')
+            return _Resp(b'ok')
+
+        env = {'MODEL_TESTER_ADMIN_TOKEN': 'tok-123'}
+        with mock.patch('qa.local.OPENER.open', side_effect=fake_open), \
+             mock.patch('qa.runtime.OPENER.open', side_effect=fake_open):
+            wait_ready('http://model-tester:8080', env)
+            self.assertEqual(mock_errors('http://model-tester:8080', env), 2)
+            self.assertEqual(_mocker_api('http://model-tester:8080', env=env), [])
+
+        by_url = {url: headers for url, headers in seen}
+        self.assertNotIn('X-model-tester-admin-token', by_url['http://model-tester:8080/'])
+        self.assertEqual(by_url['http://model-tester:8080/api/mockers'].get('X-model-tester-admin-token'), 'tok-123')
+        self.assertEqual(
+            by_url['http://model-tester:8080/api/mocker-monitor/overview?minutes=30&model=agg-slow-first'].get(
+                'X-model-tester-admin-token'
+            ),
+            'tok-123',
+        )
 
     def test_report_finish_prints_five_strategy_summary_and_paths(self):
         with TemporaryDirectory() as tmp:

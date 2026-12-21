@@ -39,11 +39,24 @@ def database_owner(db):
         os.setegid(group)
 
 
-def wait_ready(app):
+ADMIN_TOKEN_HEADER = 'X-Model-Tester-Admin-Token'
+
+
+def admin_headers(env=None):
+    """按配置构造 Model Tester 管理接口鉴权头；未配置令牌时返回空字典。"""
+    source = os.environ if env is None else env
+    token = (source.get('MODEL_TESTER_ADMIN_TOKEN') or '').strip()
+    return {ADMIN_TOKEN_HEADER: token} if token else {}
+
+
+def wait_ready(app, env=None):
+    headers = admin_headers(env)
     for tries in range(30):
         try:
             for route in ('/','/api/mockers'):
-                with OPENER.open(Request(app+route),timeout=2) as response:
+                # 仅对管理 API 携带管理令牌，避免向非管理路径透传敏感请求头。
+                req = Request(app + route, headers=headers if route.startswith('/api') else {})
+                with OPENER.open(req, timeout=2) as response:
                     if response.status!=200:
                         raise OSError('not ready')
             return
@@ -55,7 +68,7 @@ def wait_ready(app):
 def seed(env, report, mode, probe=True):
     db = local_database(env)
     app = env.get('QA_APP_URL','http://model-tester:8080').rstrip('/')
-    wait_ready(app)
+    wait_ready(app, env)
     try:
         with database_owner(db):
             data = update_fixtures(db,mode)
@@ -120,18 +133,19 @@ def recover(db):
     return True
 
 
-def mock_errors(app):
-    with OPENER.open(app+'/api/mocker-monitor/overview?minutes=30&model=agg-slow-first',timeout=5) as response:
+def mock_errors(app, env=None):
+    req = Request(app+'/api/mocker-monitor/overview?minutes=30&model=agg-slow-first', headers=admin_headers(env))
+    with OPENER.open(req, timeout=5) as response:
         doc = json.loads(response.read(2*1024*1024))
     return int(doc['data']['totals']['errorCount'])
 
 
-def failure_contrast(db, app):
+def failure_contrast(db, app, env=None):
     def inject(api, model, ident, hour, before, add):
         auth = {**api.headers,'Authorization':'Bearer '+api.model_key}
         latest = before
         has_failure = False
-        errors_before = mock_errors(app)
+        errors_before = mock_errors(app, env)
         try:
             with database_owner(db), inject_once(db):
                 for index in range(1,9):
@@ -140,7 +154,7 @@ def failure_contrast(db, app):
                         '故障注入请求，不计入策略主样本。',
                         kind='call', primary=False, model=model, candidate=p['hit'], **metrics(p))
                     for _ in range(4):
-                        delta = mock_errors(app)-errors_before
+                        delta = mock_errors(app, env)-errors_before
                         if delta:
                             break
                         time.sleep(0.12)

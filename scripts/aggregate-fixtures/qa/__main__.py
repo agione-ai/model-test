@@ -59,7 +59,7 @@ def execute(args, env, report):
             raise Blocked('Review the configured prices and pass --allow-paid-inference to send Gateway requests.')
         fault = None
         if contrast:
-            fault = failure_contrast(db,env['QA_APP_URL'].rstrip('/'))
+            fault = failure_contrast(db, env['QA_APP_URL'].rstrip('/'), env)
         run_strategy_suite(
             api,
             manager,

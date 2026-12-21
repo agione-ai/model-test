@@ -94,14 +94,6 @@ docker-compose --env-file .local --profile ingress ps
 
 容器启动后由 Flyway 自动建表并初始化 14 个内置模拟器，打开 `http://<主机IP>:8081/` 可进入管理界面。
 
-运行库 `benchmark.db`、主密钥和测试报告均属于本地运行数据，不要提交到 Git。容器首次启动会在数据卷中生成并持久化主密钥；迁移已有数据库时必须提供原主密钥。
-
-提交前可执行仓库敏感信息检查：
-
-```bash
-bash scripts/security/scan-repo-secrets.sh
-```
-
 ---
 
 ## 三、数据与目标平台资源初始化
