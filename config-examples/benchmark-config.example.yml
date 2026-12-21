@@ -1,0 +1,20 @@
+endpointA:
+  name: provider-a
+  baseUrl: https://api.example.com/anthropic
+  apiKey: ""
+  model: model-a
+
+endpointB:
+  name: provider-b
+  baseUrl: https://gateway.example.com/api
+  apiKey: ""
+  model: model-b
+
+prompt: |-
+  Use a synthetic test prompt only.
+maxTokens: 256
+concurrency: 5
+connectTimeoutSeconds: 30
+readTimeoutSeconds: 120
+writeTimeoutSeconds: 30
+outputCsvPath: benchmark-report.csv

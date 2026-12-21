@@ -1,0 +1,37 @@
+{
+  "name": "OpenAI Chat rich local response sample",
+  "protocol": "OPENAI_CHAT_COMPLETIONS",
+  "textFragments": [
+    "The analysis completed successfully. The mock assistant reviewed the request, inspected the available tool schema, and prepared a concise operational answer with explicit assumptions and measurable next steps.",
+    "A synthetic lookup indicates that the active service is healthy, cached context was reused where possible, and the generated answer includes both plain text and structured tool-call capable metadata.",
+    "For routing tests, this response intentionally includes long-form prose, repeatable section boundaries, and stable wording so downstream proxies can validate streaming assembly, token accounting, retries, and transcript storage."
+  ],
+  "toolCalls": [
+    {
+      "id": "call_weather_mock_001",
+      "name": "get_weather",
+      "arguments": {
+        "location": "Austin, TX",
+        "unit": "fahrenheit"
+      },
+      "result": {
+        "temperature": 78,
+        "condition": "clear",
+        "source": "local_sample"
+      }
+    },
+    {
+      "id": "call_inventory_mock_002",
+      "name": "query_inventory",
+      "arguments": {
+        "sku": "GPU-ACCELERATOR-A100",
+        "warehouse": "west-region"
+      },
+      "result": {
+        "available": true,
+        "quantity": 42,
+        "source": "local_sample"
+      }
+    }
+  ]
+}

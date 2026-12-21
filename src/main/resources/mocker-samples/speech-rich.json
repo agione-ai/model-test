@@ -1,0 +1,10 @@
+{
+  "name": "MiniMax speech synthesis local response sample",
+  "protocol": "MINIMAX_SPEECH_T2A",
+  "textFragments": [
+    "A protocol-compatible local speech synthesis response was produced.",
+    "The mocker preserved MiniMax-style audio payload, trace id, base response, and extra audio metadata.",
+    "This sample is intended for validating text-to-audio routing, latency, and retry workflows."
+  ],
+  "toolCalls": []
+}

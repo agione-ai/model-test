@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.prophetech.benchmark.mocker.monitoring.persistence.ModelMockerMetricRollupMapper">
+    <resultMap id="ModelMockerMetricRollupEntityMap" type="com.prophetech.benchmark.mocker.monitoring.persistence.ModelMockerMetricRollupEntity">
+        <id property="id" column="id"/>
+        <result property="minuteEpoch" column="minute_epoch"/>
+        <result property="platform" column="platform"/>
+        <result property="mockerCode" column="mocker_code"/>
+        <result property="model" column="model"/>
+        <result property="protocol" column="protocol"/>
+        <result property="accessKeyFingerprint" column="access_key_fingerprint"/>
+        <result property="stream" column="stream"/>
+        <result property="requestCount" column="request_count"/>
+        <result property="successCount" column="success_count"/>
+        <result property="errorCount" column="error_count"/>
+        <result property="authFailureCount" column="auth_failure_count"/>
+        <result property="interruptedCount" column="interrupted_count"/>
+        <result property="inputTokens" column="input_tokens"/>
+        <result property="cacheTokens" column="cache_tokens"/>
+        <result property="outputTokens" column="output_tokens"/>
+        <result property="totalTokens" column="total_tokens"/>
+        <result property="firstTokenLatencySumMs" column="first_token_latency_sum_ms"/>
+        <result property="firstTokenLatencyCount" column="first_token_latency_count"/>
+        <result property="firstTokenLatencyMaxMs" column="first_token_latency_max_ms"/>
+        <result property="completionLatencySumMs" column="completion_latency_sum_ms"/>
+        <result property="completionLatencyCount" column="completion_latency_count"/>
+        <result property="completionLatencyMaxMs" column="completion_latency_max_ms"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <resultMap id="ModelMockerMetricLatencyBucketEntityMap" type="com.prophetech.benchmark.mocker.monitoring.persistence.ModelMockerMetricLatencyBucketEntity">
+        <id property="id" column="id"/>
+        <result property="minuteEpoch" column="minute_epoch"/>
+        <result property="platform" column="platform"/>
+        <result property="mockerCode" column="mocker_code"/>
+        <result property="model" column="model"/>
+        <result property="protocol" column="protocol"/>
+        <result property="accessKeyFingerprint" column="access_key_fingerprint"/>
+        <result property="stream" column="stream"/>
+        <result property="latencyType" column="latency_type"/>
+        <result property="bucketUpperBoundMs" column="bucket_upper_bound_ms"/>
+        <result property="bucketCount" column="bucket_count"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <insert id="upsert" parameterType="com.prophetech.benchmark.mocker.monitoring.persistence.ModelMockerMetricRollupEntity">
+        insert into model_mocker_metric_rollup(
+            minute_epoch, platform, mocker_code, model, protocol, access_key_fingerprint, stream,
+            request_count, success_count, error_count, auth_failure_count, interrupted_count,
+            input_tokens, cache_tokens, output_tokens, total_tokens,
+            first_token_latency_sum_ms, first_token_latency_count, first_token_latency_max_ms,
+            completion_latency_sum_ms, completion_latency_count, completion_latency_max_ms,
+            created_at, updated_at
+        )
+        values(
+            #{minuteEpoch}, #{platform}, #{mockerCode}, #{model}, #{protocol}, #{accessKeyFingerprint}, #{stream},
+            #{requestCount}, #{successCount}, #{errorCount}, #{authFailureCount}, #{interruptedCount},
+            #{inputTokens}, #{cacheTokens}, #{outputTokens}, #{totalTokens},
+            #{firstTokenLatencySumMs}, #{firstTokenLatencyCount}, #{firstTokenLatencyMaxMs},
+            #{completionLatencySumMs}, #{completionLatencyCount}, #{completionLatencyMaxMs},
+            #{createdAt}, #{updatedAt}
+        )
+        on conflict(minute_epoch, platform, mocker_code, model, protocol, access_key_fingerprint, stream)
+        do update set
+            request_count = request_count + excluded.request_count,
+            success_count = success_count + excluded.success_count,
+            error_count = error_count + excluded.error_count,
+            auth_failure_count = auth_failure_count + excluded.auth_failure_count,
+            interrupted_count = interrupted_count + excluded.interrupted_count,
+            input_tokens = input_tokens + excluded.input_tokens,
+            cache_tokens = cache_tokens + excluded.cache_tokens,
+            output_tokens = output_tokens + excluded.output_tokens,
+            total_tokens = total_tokens + excluded.total_tokens,
+            first_token_latency_sum_ms = first_token_latency_sum_ms + excluded.first_token_latency_sum_ms,
+            first_token_latency_count = first_token_latency_count + excluded.first_token_latency_count,
+            first_token_latency_max_ms = max(first_token_latency_max_ms, excluded.first_token_latency_max_ms),
+            completion_latency_sum_ms = completion_latency_sum_ms + excluded.completion_latency_sum_ms,
+            completion_latency_count = completion_latency_count + excluded.completion_latency_count,
+            completion_latency_max_ms = max(completion_latency_max_ms, excluded.completion_latency_max_ms),
+            updated_at = excluded.updated_at
+    </insert>
+
+    <insert id="upsertLatencyBucket" parameterType="com.prophetech.benchmark.mocker.monitoring.persistence.ModelMockerMetricLatencyBucketEntity">
+        insert into model_mocker_metric_latency_bucket(
+            minute_epoch, platform, mocker_code, model, protocol, access_key_fingerprint, stream,
+            latency_type, bucket_upper_bound_ms, bucket_count, created_at, updated_at
+        )
+        values(
+            #{minuteEpoch}, #{platform}, #{mockerCode}, #{model}, #{protocol}, #{accessKeyFingerprint}, #{stream},
+            #{latencyType}, #{bucketUpperBoundMs}, #{bucketCount}, #{createdAt}, #{updatedAt}
+        )
+        on conflict(
+            minute_epoch, platform, mocker_code, model, protocol, access_key_fingerprint, stream,
+            latency_type, bucket_upper_bound_ms
+        )
+        do update set
+            bucket_count = bucket_count + excluded.bucket_count,
+            updated_at = excluded.updated_at
+    </insert>
+
+    <select id="findRange" resultMap="ModelMockerMetricRollupEntityMap">
+        select *
+        from model_mocker_metric_rollup
+        where minute_epoch &gt;= #{fromMinuteEpoch}
+          and minute_epoch &lt;= #{toMinuteEpoch}
+        order by minute_epoch asc
+    </select>
+
+    <select id="findLatencyBucketsRange" resultMap="ModelMockerMetricLatencyBucketEntityMap">
+        select *
+        from model_mocker_metric_latency_bucket
+        where minute_epoch &gt;= #{fromMinuteEpoch}
+          and minute_epoch &lt;= #{toMinuteEpoch}
+        order by minute_epoch asc
+    </select>
+
+    <delete id="deleteBefore">
+        delete from model_mocker_metric_rollup where minute_epoch &lt; #{beforeMinuteEpoch}
+    </delete>
+
+    <delete id="deleteLatencyBucketsBefore">
+        delete from model_mocker_metric_latency_bucket where minute_epoch &lt; #{beforeMinuteEpoch}
+    </delete>
+</mapper>

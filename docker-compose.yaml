@@ -1,0 +1,57 @@
+# Compatible with Docker Compose 1.29+ (docker-compose); provide site coordinates with --env-file .local.
+services:
+  model-tester:
+    image: "${MODEL_TESTER_APP_IMAGE:-model-tester-app:local}"
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        BUILD_IMAGE: "${MODEL_TESTER_BUILD_IMAGE:-maven:3.9.16-eclipse-temurin-21-noble}"
+        RUNTIME_IMAGE: "${MODEL_TESTER_JAVA_IMAGE:-eclipse-temurin:21-jre-jammy}"
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "8080"
+      SPRING_CONFIG_ADDITIONAL_LOCATION: "file:/app/config/application.yml"
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: "file:/app/config/static/"
+      SPRING_DATASOURCE_URL: "jdbc:sqlite:/data/benchmark.db"
+      BENCHMARK_MASTER_KEY: "${BENCHMARK_MASTER_KEY:-}"
+      MODEL_TESTER_PUBLIC_BASE_URL: "${MODEL_TESTER_PUBLIC_BASE_URL:-}"
+      MODEL_TESTER_ADMIN_TOKEN: "${MODEL_TESTER_ADMIN_TOKEN:-}"
+    ports:
+      - "${MODEL_TESTER_BIND_IP:-127.0.0.1}:${MODEL_TESTER_PORT:-8081}:8080"
+    volumes:
+      - data:/data
+  qa:
+    image: "${MODEL_TESTER_QA_IMAGE:-model-tester-qa:local}"
+    build:
+      context: .
+      dockerfile: docker/qa.Dockerfile
+      args:
+        QA_BASE_IMAGE: "${MODEL_TESTER_QA_BASE_IMAGE:-python:3.12-slim-bookworm}"
+    profiles: [qa]
+    depends_on: [model-tester]
+    env_file:
+      - "${MODEL_TESTER_ENV_FILE:-.env}"
+      - "${MODEL_TESTER_LOCAL_CONFIG:-.local}"
+    environment:
+      QA_IN_CONTAINER: "1"
+      QA_APP_URL: http://model-tester:8080
+      QA_DB: /data/benchmark.db
+      QA_REPORTS: /reports
+      QA_HOST_REPORTS: reports
+    volumes:
+      - data:/data
+      - ./reports:/reports
+  mock-ingress:
+    image: "${MODEL_TESTER_QA_IMAGE:-model-tester-qa:local}"
+    profiles: [ingress]
+    command: [ingress]
+    user: "10001:10001"
+    depends_on: [model-tester]
+    environment:
+      QA_APP_URL: http://model-tester:8080
+      MODEL_TESTER_MOCK_ALLOWED_SOURCE: "${MODEL_TESTER_MOCK_ALLOWED_SOURCE:-}"
+    ports:
+      - "${MODEL_TESTER_MOCK_BIND_IP:-127.0.0.1}:${MODEL_TESTER_MOCK_PORT:-8082}:8080"
+volumes:
+  data:

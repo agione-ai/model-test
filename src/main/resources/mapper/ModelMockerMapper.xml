@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.prophetech.benchmark.mocker.persistence.ModelMockerMapper">
+    <resultMap id="ModelMockerEntityMap" type="com.prophetech.benchmark.mocker.persistence.ModelMockerEntity">
+        <id property="id" column="id"/>
+        <result property="mockerCode" column="mocker_code"/>
+        <result property="name" column="name"/>
+        <result property="protocol" column="protocol"/>
+        <result property="model" column="model"/>
+        <result property="accessKeyMode" column="access_key_mode"/>
+        <result property="accessKeyCiphertext" column="access_key_ciphertext"/>
+        <result property="accessKeyMaskedJson" column="access_key_masked_json"/>
+        <result property="firstTokenLatencyJson" column="first_token_latency_json"/>
+        <result property="completionLatencyJson" column="completion_latency_json"/>
+        <result property="outputTokensJson" column="output_tokens_json"/>
+        <result property="streamPacingMode" column="stream_pacing_mode"/>
+        <result property="minChunkIntervalMs" column="min_chunk_interval_ms"/>
+        <result property="maxChunkIntervalMs" column="max_chunk_interval_ms"/>
+        <result property="samplePath" column="sample_path"/>
+        <result property="enabled" column="enabled"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <insert id="insert" parameterType="com.prophetech.benchmark.mocker.persistence.ModelMockerEntity" useGeneratedKeys="true" keyProperty="id">
+        insert into model_mocker(mocker_code, name, protocol, model, access_key_mode, access_key_ciphertext, access_key_masked_json, first_token_latency_json, completion_latency_json, output_tokens_json, stream_pacing_mode, min_chunk_interval_ms, max_chunk_interval_ms, sample_path, enabled, created_at, updated_at)
+        values(#{mockerCode}, #{name}, #{protocol}, #{model}, #{accessKeyMode}, #{accessKeyCiphertext}, #{accessKeyMaskedJson}, #{firstTokenLatencyJson}, #{completionLatencyJson}, #{outputTokensJson}, #{streamPacingMode}, #{minChunkIntervalMs}, #{maxChunkIntervalMs}, #{samplePath}, #{enabled}, #{createdAt}, #{updatedAt})
+    </insert>
+
+    <update id="update" parameterType="com.prophetech.benchmark.mocker.persistence.ModelMockerEntity">
+        update model_mocker
+        set name = #{name},
+            protocol = #{protocol},
+            model = #{model},
+            access_key_mode = #{accessKeyMode},
+            access_key_ciphertext = #{accessKeyCiphertext},
+            access_key_masked_json = #{accessKeyMaskedJson},
+            first_token_latency_json = #{firstTokenLatencyJson},
+            completion_latency_json = #{completionLatencyJson},
+            output_tokens_json = #{outputTokensJson},
+            stream_pacing_mode = #{streamPacingMode},
+            min_chunk_interval_ms = #{minChunkIntervalMs},
+            max_chunk_interval_ms = #{maxChunkIntervalMs},
+            sample_path = #{samplePath},
+            enabled = #{enabled},
+            updated_at = #{updatedAt}
+        where mocker_code = #{mockerCode}
+    </update>
+
+    <delete id="delete">
+        delete from model_mocker where mocker_code = #{mockerCode}
+    </delete>
+
+    <select id="findByCode" resultMap="ModelMockerEntityMap">
+        select * from model_mocker where mocker_code = #{mockerCode}
+    </select>
+
+    <select id="findAll" resultMap="ModelMockerEntityMap">
+        select * from model_mocker order by updated_at desc
+    </select>
+</mapper>

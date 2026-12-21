@@ -1,0 +1,36 @@
+{
+  "name": "Anthropic Messages rich local response sample",
+  "protocol": "ANTHROPIC_MESSAGES",
+  "textFragments": [
+    "The local Anthropic Messages mock produced an assistant message with text content, optional tool_use blocks, cache-aware usage fields, and event names that match a real streaming lifecycle.",
+    "This synthetic answer is useful for verifying message_start, content_block_delta, message_delta, and message_stop handling in proxies, routers, and benchmark clients.",
+    "The generated content stays local, repeats safely for long-output scenarios, and includes enough structure to exercise transcript diffing and token usage aggregation."
+  ],
+  "toolCalls": [
+    {
+      "id": "toolu_mock_weather_001",
+      "name": "get_weather",
+      "arguments": {
+        "location": "Seattle, WA",
+        "unit": "fahrenheit"
+      },
+      "result": {
+        "temperature": 63,
+        "condition": "rain",
+        "source": "local_sample"
+      }
+    },
+    {
+      "id": "toolu_mock_schedule_002",
+      "name": "lookup_maintenance_window",
+      "arguments": {
+        "service": "model-router",
+        "region": "us-west"
+      },
+      "result": {
+        "window": "Sunday 02:00-03:00",
+        "impact": "read-only failover test"
+      }
+    }
+  ]
+}

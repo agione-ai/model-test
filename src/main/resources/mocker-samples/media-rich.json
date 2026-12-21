@@ -1,0 +1,10 @@
+{
+  "name": "Media generation local response sample",
+  "protocol": "MEDIA_GENERATION",
+  "textFragments": [
+    "A protocol-compatible local media generation response was produced.",
+    "The mocker preserved provider-specific task status, usage, and output URL fields.",
+    "This sample is intended for validating image and video routing workflows."
+  ],
+  "toolCalls": []
+}
