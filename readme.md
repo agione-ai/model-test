@@ -88,10 +88,10 @@ MODEL_TESTER_PORT=8081
 MODEL_TESTER_MOCK_BIND_IP=0.0.0.0
 MODEL_TESTER_MOCK_PORT=8082
 
-# 允许访问tester WEB及相关 管理API的地址，默认只支持 127.0.0.1发起的请求，
+# 允许访问tester WEB及模型API的地址，默认只支持 127.0.0.1发起的请求，
 # 若初始化数据和 model tester 部署的地址不一致，需要配置初始化数据脚本执行地址 ip
 MODEL_TESTER_MOCK_ALLOWED_SOURCE=192.168.5.146
-# tester WEB及相关 管理API访问地址，部署tester的节点 ip+8082端口
+# tester WEB及模型API地址，部署tester的节点 ip+8082端口
 MODEL_TESTER_MOCK_BASE_URL=http://192.168.31.222:8082
 
 # AGIOne 平台模型请求 Base URL，通常是$AGIONE_BASE_URL/hyperone/xapi
