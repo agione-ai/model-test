@@ -54,6 +54,66 @@ mkdir -p reports
 - `AGIONE_MODEL_API_KEY`：Provider 租户有效 Model API Key（`type=2`，仅推理跑测必需）
 - `AGIONE_PRICE_*_INPUT_PER_MTOK` / `AGIONE_PRICE_*_OUTPUT_PER_MTOK`：8 个测试模型的输入/输出单价（模板已预填隔离测试建议值，保持正数且最多 6 位小数）
 
+
+### 5. 配置参考
+- ``.env`` 配置样例
+```
+# AGIOne 平台WEB访问地址
+AGIONE_BASE_URL=http://master.agione.opr
+
+# AGIOne 平台模型请求 Base URL，通常是$AGIONE_BASE_URL/hyperone/xapi
+AGIONE_XAPI_BASE_URL=http://master.agione.opr/hyperone/xapi
+
+# AGIOne 平台 operator 账号系统 API ak 信息，operator 账号登录后
+# 在设置->我的 Keys->System API AK/SK Pairs中，点击“创建Key”或使用历史已经创建过的ak
+AGIONE_OPERATOR_API_KEY=ak-xxxxxx
+AGIONE_OPERATOR_API_SECRET=sk-xxxx
+
+# AGIOne 平台 provider 账号系统 API ak 信息，provider 账号登录后
+# 在设置->我的 Keys->System API AK/SK Pairs中，点击“创建Key”或使用历史已经创建过的ak
+AGIONE_PROVIDER_API_KEY=ak-xxxx
+AGIONE_PROVIDER_API_SECRET=sk-xxxxx
+
+# AGIOne 平台 provider 账号模型调用 api-key，provider 账号登录后
+# 在设置->我的 Keys->Model API Keys中，点击“创建Key”或历史已经创建过的 api-key
+AGIONE_MODEL_API_KEY=ak-xxxxx
+```
+
+- `.local`配置样例
+```
+# model tester 提供的模型接口监听 ip和端口，通常 0.0.0.0和 8081，不变
+MODEL_TESTER_BIND_IP=0.0.0.0
+MODEL_TESTER_PORT=8081
+# model tester WEB访问监听ip和端口，通常0.0.0.0和 8082，不变
+MODEL_TESTER_MOCK_BIND_IP=0.0.0.0
+MODEL_TESTER_MOCK_PORT=8082
+
+# 允许访问tester WEB及相关 管理API的地址，默认只支持 127.0.0.1发起的请求，
+# 若初始化数据和 model tester 部署的地址不一致，需要配置初始化数据脚本执行地址 ip
+MODEL_TESTER_MOCK_ALLOWED_SOURCE=192.168.5.146
+# tester WEB及相关 管理API访问地址，部署tester的节点 ip+8082端口
+MODEL_TESTER_MOCK_BASE_URL=http://192.168.31.222:8082
+
+# AGIOne 平台模型请求 Base URL，通常是$AGIONE_BASE_URL/hyperone/xapi
+AGIONE_XAPI_BASE_URL=http://master.agione.opr/hyperone/xapi
+# 可以设置为空
+AGIONE_INFERENCE_URL=
+# 可以设置为空
+AGIONE_SHOST=
+# 可以设置为空
+AGIONE_STATIC_ROUTE=
+# 若 AGIOne 模型 API 是 http协议，需要设置为 1
+AGIONE_ALLOW_HTTP=1
+
+# 使用这个默认值，或更改，长度不操过 20
+AGIONE_FIXTURE_NAMESPACE=model-tester-222
+# 设置为空，除非明确要指定 agione 侧的模型作者
+AGIONE_MODEL_AUTHOR_ID=
+
+# 固定值，用来服务启动时，作为 model tester api 的认证凭证
+AGIONE_ISOLATED_TEST=1
+MODEL_TESTER_ADMIN_TOKEN=fc7d5f40bfbdb52649b0ce7e1a087f14fc3d96b0b7df3eda
+```
 ---
 
 ## 二、构建与部署 Model Tester
