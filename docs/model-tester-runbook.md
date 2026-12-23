@@ -39,7 +39,7 @@ docker-compose --env-file .local --profile qa run --rm qa run --mock-only
 docker-compose --env-file .local --profile ingress up -d --no-build mock-ingress
 ```
 
-`MODEL_TESTER_MOCK_ALLOWED_SOURCE` 必须填入推理代理实际观察到的 XAPI 源 IP 或确有授权的 CIDR，不接受全网开放；`MODEL_TESTER_MOCK_BIND_IP` 默认回环，跨机时填部署机可达的受控地址；`MODEL_TESTER_MOCK_BASE_URL` 填 XAPI 可达的地址（不带 `/mocker`）。推理代理只接收 5 个合成 Mock 路径，其他路径包括 `/api/mockers` 不对外提供。若已在环境上有等效的受限 Nginx 入口，可以复用，不要重复占用端口。未启动代理时也能跑 `--mock-only`。
+`MODEL_TESTER_MOCK_ALLOWED_SOURCE` 默认放行私有内网与回环网段（`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8`），如需更严格隔离可收紧为推理代理实际观察到的 XAPI 源 IP 或授权 CIDR，仍不接受 `0.0.0.0/0` 全网开放；`MODEL_TESTER_MOCK_BIND_IP` 默认回环，跨机时填部署机可达的受控地址；`MODEL_TESTER_MOCK_BASE_URL` 填 XAPI 可达的地址（不带 `/mocker`）。推理代理只接收 5 个合成 Mock 路径，其他路径包括 `/api/mockers` 不对外提供。若已在环境上有等效的受限 Nginx 入口，可以复用，不要重复占用端口。未启动代理时也能跑 `--mock-only`。
 
 ### 1.2 验收应用
 

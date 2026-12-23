@@ -7,6 +7,7 @@ from unittest import TestCase, mock
 
 import init_platform_data
 import run_aggregate_strategy_test
+from qa.ingress import DEFAULT_ALLOWED_SOURCE, parse_allowed_networks
 from qa.local import ADMIN_TOKEN_HEADER, admin_headers, mock_errors, wait_ready
 from qa.report import Report
 from qa.runtime import _mocker_api, default_reports_dir, load_runtime_env, resolve_strategy_samples
@@ -87,6 +88,14 @@ class RuntimeAndReportOutputTest(TestCase):
             ),
             'tok-123',
         )
+
+    def test_ingress_allowed_source_defaults_to_private_and_loopback_networks(self):
+        expected = [x.strip() for x in DEFAULT_ALLOWED_SOURCE.split(',')]
+        for raw in (None, '', '   '):
+            self.assertEqual([str(net) for net in parse_allowed_networks(raw)], expected)
+        self.assertEqual([str(net) for net in parse_allowed_networks('192.168.5.146')], ['192.168.5.146/32'])
+        with self.assertRaises(SystemExit):
+            parse_allowed_networks('0.0.0.0/0')
 
     def test_report_finish_prints_five_strategy_summary_and_paths(self):
         with TemporaryDirectory() as tmp:

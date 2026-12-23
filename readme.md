@@ -36,7 +36,7 @@ mkdir -p reports
 | --- | --- | --- |
 | `MODEL_TESTER_BIND_IP` / `MODEL_TESTER_PORT` | 选填 | 管理界面绑定地址与端口，默认 `127.0.0.1` / `8081` |
 | `MODEL_TESTER_MOCK_BIND_IP` / `MODEL_TESTER_MOCK_PORT` | 选填 | 专用 Mock 推理代理监听地址与端口，默认 `127.0.0.1` / `8082` |
-| `MODEL_TESTER_MOCK_ALLOWED_SOURCE` | 跨机必填 | 允许访问 Mock 代理的 AGIOne XAPI 来源 IP 或 CIDR，例如 `10.0.0.10` |
+| `MODEL_TESTER_MOCK_ALLOWED_SOURCE` | 选填 | 允许访问 Mock 代理（`8082`）的来源 IP 或 CIDR，默认 `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8`（覆盖常见内网与回环网段；如需收紧可改为具体 XAPI 来源 IP，禁止 `0.0.0.0/0`） |
 | `MODEL_TESTER_MOCK_BASE_URL` | 联调必填 | AGIOne XAPI 可访问到的 Mock 代理地址（不带 `/mocker`），例如 `https://mocker.example.com:8082` |
 | `MODEL_TESTER_PUBLIC_BASE_URL` | 返回媒体 URL 时选填 | 媒体 Mock 返回的公网或受控内网基址；留空时返回相对路径，例如 `https://mocker.example.com` |
 | `MODEL_TESTER_ADMIN_TOKEN` | 跨机管理必填 | 管理 API 的访问令牌；默认回环地址可留空，非回环访问必须通过 `X-Model-Tester-Admin-Token` 发送 |
@@ -88,9 +88,8 @@ MODEL_TESTER_PORT=8081
 MODEL_TESTER_MOCK_BIND_IP=0.0.0.0
 MODEL_TESTER_MOCK_PORT=8082
 
-# 允许访问tester WEB及模型API的地址，默认只支持 127.0.0.1发起的请求，
-# 若初始化数据和 model tester 部署的地址不一致，需要配置初始化数据脚本执行地址 ip
-MODEL_TESTER_MOCK_ALLOWED_SOURCE=192.168.5.146
+# 允许访问 Mock 推理代理（8082）的来源 IP/网段白名单；默认放行私有内网与回环网段，如需更严格隔离可收紧为具体 XAPI 源 IP
+MODEL_TESTER_MOCK_ALLOWED_SOURCE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8
 # tester WEB及模型API地址，部署tester的节点 ip+8082端口
 MODEL_TESTER_MOCK_BASE_URL=http://192.168.31.222:8082
 

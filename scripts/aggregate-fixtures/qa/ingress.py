@@ -72,11 +72,20 @@ class MockerRelay(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
-def serve():
-    entries = os.environ.get('MODEL_TESTER_MOCK_ALLOWED_SOURCE','').split(',')
-    networks = [ip_network(x.strip(),strict=False) for x in entries if x.strip()]
-    if not networks or any(n.prefixlen==0 for n in networks):
+DEFAULT_ALLOWED_SOURCE = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8'
+
+
+def parse_allowed_networks(raw_value=None):
+    """解析允许访问 Mock 代理的来源网段；留空时默认放行 RFC1918 私有内网与回环网段，仍禁止 0.0.0.0/0。"""
+    raw = (raw_value or '').strip() or DEFAULT_ALLOWED_SOURCE
+    networks = [ip_network(x.strip(), strict=False) for x in raw.split(',') if x.strip()]
+    if not networks or any(n.prefixlen == 0 for n in networks):
         raise SystemExit('Set an explicit trusted XAPI source network/IP. An open ingress is not supported.')
+    return networks
+
+
+def serve():
+    networks = parse_allowed_networks(os.environ.get('MODEL_TESTER_MOCK_ALLOWED_SOURCE'))
     upstream = urlsplit(os.environ['QA_APP_URL'])
     if upstream.scheme!='http' or not upstream.hostname or upstream.path not in ('','/'):
         raise SystemExit('Expected an internal HTTP-only Model Tester origin.')

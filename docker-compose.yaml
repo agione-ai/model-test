@@ -50,7 +50,7 @@ services:
     depends_on: [model-tester]
     environment:
       QA_APP_URL: http://model-tester:8080
-      MODEL_TESTER_MOCK_ALLOWED_SOURCE: "${MODEL_TESTER_MOCK_ALLOWED_SOURCE:-}"
+      MODEL_TESTER_MOCK_ALLOWED_SOURCE: "${MODEL_TESTER_MOCK_ALLOWED_SOURCE:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8}"
     ports:
       - "${MODEL_TESTER_MOCK_BIND_IP:-127.0.0.1}:${MODEL_TESTER_MOCK_PORT:-8082}:8080"
 volumes:
