@@ -68,8 +68,11 @@ class StaticModelProvisioner:
                 needed_mocker_codes.append(spec.code)
 
         meta_ids = {}
+        meta_names = {}
         for proto_id, sample_spec in needed_protocols.items():
-            meta_ids[proto_id] = self._ensure_meta_model(sample_spec)
+            mid, mname = self._ensure_meta_model(sample_spec)
+            meta_ids[proto_id] = mid
+            meta_names[proto_id] = mname
 
         endpoint_ids = {}
         for code in needed_mocker_codes:
@@ -81,15 +84,22 @@ class StaticModelProvisioner:
         for bp in direct_blueprints:
             spec = MOCKERS_BY_CODE[bp.mocker_code]
             platform_id = f'{self.ns}-{bp.slug}'
-            root_id = self._ensure_direct_model(
-                bp=bp,
-                spec=spec,
-                platform_id=platform_id,
-                meta_id=meta_ids[spec.agione_protocol_id],
-                source_id=source_id,
-                endpoint_id=endpoint_ids[spec.code],
-                binding_id=binding_ids[spec.code],
-            )
+            try:
+                root_id = self._ensure_direct_model(
+                    bp=bp,
+                    spec=spec,
+                    platform_id=platform_id,
+                    meta_id=meta_ids[spec.agione_protocol_id],
+                    meta_name=meta_names[spec.agione_protocol_id],
+                    source_id=source_id,
+                    endpoint_id=endpoint_ids[spec.code],
+                    binding_id=binding_ids[spec.code],
+                )
+            except BenchBlocked as exc:
+                if bp.optional:
+                    self.record('AGIOne 初始化', platform_id, 'SKIPPED', f'Optional model skipped: {exc}')
+                    continue
+                raise
             direct_models[bp.slug] = {
                 'rootId': root_id,
                 'platformModelId': platform_id,
@@ -101,6 +111,7 @@ class StaticModelProvisioner:
 
         aggregate_models = {}
         chat_meta_id = meta_ids.get('openai/chat_completions')
+        chat_meta_name = meta_names.get('openai/chat_completions')
         for agg in agg_blueprints:
             if not chat_meta_id:
                 continue
@@ -110,6 +121,7 @@ class StaticModelProvisioner:
                 agg=agg,
                 platform_id=platform_id,
                 meta_id=chat_meta_id,
+                meta_name=chat_meta_name,
                 member_root_ids=member_root_ids,
             )
             aggregate_models[agg.slug] = {
@@ -191,7 +203,7 @@ class StaticModelProvisioner:
             raise BenchBlocked(f'MetaModel {uid} missing after creation.')
         ident = numeric_id(found.get('id'))
         self.record('AGIOne 初始化', f'元模型 {uid}', 'PASS', f'{"SKIPPED_EXISTING" if reused else "CREATED"} id={ident}')
-        return ident
+        return ident, display_name
 
     def _ensure_model_source(self):
         code = f'{self.ns}-mocker'
@@ -283,7 +295,7 @@ class StaticModelProvisioner:
                     f'{"SKIPPED_EXISTING" if reused else "CREATED"} id={ident}, bindings={len(bindings)}')
         return bindings
 
-    def _common_model_body(self, *, platform_id, name, meta_id, spec, is_free):
+    def _common_model_body(self, *, platform_id, name, meta_id, meta_name, spec, is_free):
         body = {
             'type': 1,
             'subType': 1,
@@ -297,24 +309,26 @@ class StaticModelProvisioner:
             'outputModalities': ['text'],
             'isPublic': 0,
             'isFree': is_free,
-            'billingRuleType': 1 if is_free == 1 else 0,
             'isAsync': 1 if spec.is_async else 0,
             'publishType': 1,
             'agioneSourceType': 0,
             'platformModelId': platform_id,
             'name': name,
             'metaModelId': meta_id,
+            'metaModelName': meta_name,
             'protocols': [{'protocolId': spec.agione_protocol_id, 'endpoint': spec.agione_endpoint_path}],
         }
         if is_free == 1:
+            body['billingRuleType'] = 1
             body['billConfig'] = self.unit_price.bill_config_json()
         return body
 
-    def _ensure_direct_model(self, *, bp, spec, platform_id, meta_id, source_id, endpoint_id, binding_id):
+    def _ensure_direct_model(self, *, bp, spec, platform_id, meta_id, meta_name, source_id, endpoint_id, binding_id):
         body = self._common_model_body(
             platform_id=platform_id,
             name=bp.display_name,
             meta_id=meta_id,
+            meta_name=meta_name,
             spec=spec,
             is_free=bp.is_free,
         )
@@ -327,12 +341,13 @@ class StaticModelProvisioner:
         })
         return self._ensure_published_model(platform_id, body, '/v2/models/publish')
 
-    def _ensure_aggregate_model(self, *, agg, platform_id, meta_id, member_root_ids):
+    def _ensure_aggregate_model(self, *, agg, platform_id, meta_id, meta_name, member_root_ids):
         chat_spec = MOCKERS_BY_CODE['92001']
         body = self._common_model_body(
             platform_id=platform_id,
             name=short_name('SB', agg.slug),
             meta_id=meta_id,
+            meta_name=meta_name,
             spec=chat_spec,
             is_free=1,
         )

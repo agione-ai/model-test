@@ -340,12 +340,13 @@ class DirectModelBlueprint:
     mocker_code: str
     is_free: int = 1  # 0=免费, 1=Token 计费（AGIOne 约定）
     profile: str = 'core'
+    optional: bool = False  # 平台策略不允许时（如私有免费模型受限）可优雅跳过，不阻塞主测试
 
 
 DIRECT_MODELS: Tuple[DirectModelBlueprint, ...] = (
-    # 核心 0ms 对话单模型（收费主基准 + 免费对照组）
+    # 核心 0ms 对话单模型（收费主基准 + 可选免费对照组）
     DirectModelBlueprint('chat-0ms', 'SB Chat 0ms Paid', '92001', is_free=1, profile='quick'),
-    DirectModelBlueprint('chat-0ms-free', 'SB Chat 0ms Free', '92001', is_free=0, profile='core'),
+    DirectModelBlueprint('chat-0ms-free', 'SB Chat 0ms Free', '92001', is_free=0, profile='core', optional=True),
     DirectModelBlueprint('chat-0ms-b', 'SB Chat 0ms B', '92032', is_free=1, profile='quick'),
     DirectModelBlueprint('chat-0ms-c', 'SB Chat 0ms C', '92033', is_free=1, profile='quick'),
     DirectModelBlueprint('chat-fail-0ms', 'SB Chat Fail 0ms', '92031', is_free=1, profile='core'),
