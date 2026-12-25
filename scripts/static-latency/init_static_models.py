@@ -75,7 +75,12 @@ def main(argv=None):
         print(f'[BLOCKED] 配置加载失败: {exc}', file=sys.stderr)
         return 2
 
-    report = StaticLatencyReport(resolve_reports_dir(env, args.reports_dir), namespace=ns, profile=args.profile)
+    report = StaticLatencyReport(
+        resolve_reports_dir(env, args.reports_dir),
+        namespace=ns,
+        profile=args.profile,
+        report_kind='init',
+    )
     try:
         mode = 'verify' if (args.verify_existing and args.action == 'apply') else args.action
         if args.verify_existing and mode in ('apply', 'rollback'):

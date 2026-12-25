@@ -73,8 +73,8 @@ class StaticLatencyRunner:
     """编排直连基线与 AGIOne 网关成对压测、三点对账与并发阶梯分析。"""
 
     def __init__(self, *, app_url, client=None, inventory=None, env=None,
-                 samples=30, fixed_samples=10, warmup=5, concurrency_levels=(1, 10),
-                 direct_only=False, extra_gw_mocker_rtt_ms=0.0):
+                 samples=30, fixed_samples=10, warmup=5, scenario_concurrency=1,
+                 concurrency_levels=(1, 10), direct_only=False, extra_gw_mocker_rtt_ms=0.0):
         self.app_url = app_url.rstrip('/')
         self.client = client
         self.inventory = inventory or {'direct': {}, 'aggregate': {}}
@@ -82,6 +82,7 @@ class StaticLatencyRunner:
         self.samples = max(1, samples)
         self.fixed_samples = max(1, fixed_samples)
         self.warmup = max(0, warmup)
+        self.scenario_concurrency = max(1, int(scenario_concurrency))
         self.concurrency_levels = tuple(concurrency_levels)
         self.direct_only = direct_only
         self.gw_to_mocker_rtt_ms = float(extra_gw_mocker_rtt_ms or 0.0)
@@ -89,7 +90,7 @@ class StaticLatencyRunner:
 
     def run(self, *, profile='core'):
         """执行完整静态耗时评估并返回结构化结果字典。"""
-        pool = KeepAlivePool(timeout=30.0)
+        pool = KeepAlivePool(timeout=45.0)
         try:
             self._calibrate_network()
             scenario_results = []
@@ -102,6 +103,7 @@ class StaticLatencyRunner:
             self._enrich_relative_deltas(scenario_results)
             concurrency_results = self._run_concurrency_ladder(pool, profile=profile)
             return {
+                'scenarioConcurrency': self.scenario_concurrency,
                 'calibration': self.calibration,
                 'scenarios': scenario_results,
                 'concurrency': concurrency_results,
@@ -150,7 +152,7 @@ class StaticLatencyRunner:
         cold_ms = None
         # Stage 1：预热连接池与服务端缓存；记录第 1 条冷请求耗时但不计入稳态样本。
         if self.warmup > 0:
-            warm_count = max(self.warmup, concurrency)
+            warm_count = min(max(self.warmup, concurrency), 20)
             warm_samples = self._dispatch(pool, scenario_id, target_kind, url, protocol,
                                           model, stream, headers, body_bytes, warm_count, min(concurrency, warm_count))
             if warm_samples and warm_samples[0].success:
@@ -203,7 +205,11 @@ class StaticLatencyRunner:
 
     def _run_scenario(self, pool, sc):
         """执行单个场景的直连基线 + AGIOne 网关成对测量，并拉取 AGIOne 观测对账。"""
-        count = self.fixed_samples if sc.group == 'fixed_ratio' else self.samples
+        sc_c = self.scenario_concurrency
+        if sc.group == 'fixed_ratio':
+            count = max(self.fixed_samples, sc_c)
+        else:
+            count = max(self.samples, sc_c * 2 if sc_c > 1 else self.samples)
         direct_url, direct_model = self._direct_endpoint(sc.mocker_code)
         direct_body = json.dumps(
             build_request_body(sc.protocol, direct_model, stream=sc.stream,
@@ -222,7 +228,7 @@ class StaticLatencyRunner:
             headers={},
             body_bytes=direct_body,
             count=count,
-            concurrency=1,
+            concurrency=sc_c,
         )
         direct_stats = summarize_samples(direct_samples, duration_sec=direct_elapsed)
         direct_stats['coldFirstE2eMs'] = direct_cold
@@ -256,7 +262,7 @@ class StaticLatencyRunner:
                 headers=gw_target['headers'],
                 body_bytes=gw_body,
                 count=count,
-                concurrency=1,
+                concurrency=sc_c,
             )
             gw_stats = summarize_samples(gw_samples, duration_sec=gw_elapsed)
             gw_stats['coldFirstE2eMs'] = gw_cold
@@ -275,6 +281,7 @@ class StaticLatencyRunner:
             'group': sc.group,
             'protocol': sc.protocol,
             'stream': sc.stream,
+            'concurrency': sc_c,
             'mockerCode': sc.mocker_code,
             'agioneModel': gw_target['model'] if gw_target else None,
             'direct': direct_stats,
@@ -289,7 +296,7 @@ class StaticLatencyRunner:
         if not self.client:
             return None
         new_rows = []
-        for _ in range(4):
+        for _ in range(2):
             try:
                 after = self.client.provider_calls(root_id, hour_start)
                 new_rows = [row for cid, row in after.items() if cid not in before_obs]

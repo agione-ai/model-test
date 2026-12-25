@@ -241,6 +241,26 @@ class StaticLatencySuiteTest(unittest.TestCase):
                 self.assertIn('chat-0ms-json', html_text)
                 self.assertIn('<svg', html_text)
 
+    def test_init_only_report_omits_empty_benchmark_sheets(self):
+        import zipfile
+        import xml.etree.ElementTree as ET
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report = StaticLatencyReport(Path(tmpdir), namespace='gw-static', profile='core', report_kind='init')
+            report.add_check('Mocker 初始化', '92001', 'PASS', 'CREATED 92001')
+            report.add_check('AGIOne 初始化', 'gw-static-chat-0ms', 'PASS', 'CREATED rootId=1')
+            self.assertEqual(report.finish(), 0)
+            self.assertTrue(report.run_id.startswith('init-'))
+            xlsx = report.out_dir / 'report.xlsx'
+            if xlsx.is_file():
+                with zipfile.ZipFile(xlsx) as zf:
+                    wb = ET.fromstring(zf.read('xl/workbook.xml'))
+                    ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+                    names = [s.attrib['name'] for s in wb.findall('.//m:sheet', ns)]
+                self.assertEqual(names, ['初始化总览', '初始化与检查'])
+            html_text = (report.out_dir / 'report.html').read_text(encoding='utf-8')
+            self.assertNotIn('全场景静态耗时与占比明细表', html_text)
+            self.assertIn('CREATED 92001', html_text)
+
 
 if __name__ == '__main__':
     unittest.main()

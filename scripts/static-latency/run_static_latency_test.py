@@ -76,6 +76,10 @@ def parse_args(argv=None):
                         help='固定耗时对照场景（1s/5s）的采样次数（默认 10）。')
     parser.add_argument('--warmup', type=int, default=5,
                         help='每个场景正式计时前的预热请求数（默认 5）。')
+    parser.add_argument('--scenario-concurrency', type=int, default=1,
+                        help='全场景统一压测并发度（例如 10 / 50 / 100；默认 1 表示单路静态基线）。')
+    parser.add_argument('--run-tag', default='',
+                        help='可选报告目录标签（如 c10 / c50 / c100；未传且 scenario-concurrency>1 时自动按并发度命名）。')
     parser.add_argument('--concurrency', type=parse_concurrency, default=(1, 10, 30),
                         help='梯度并发压测档位，逗号分隔（默认 1,10,30）。')
     parser.add_argument('--gw-to-mocker-rtt-ms', type=float, default=None,
@@ -100,7 +104,14 @@ def main(argv=None):
         print(f'[BLOCKED] 配置加载失败: {exc}', file=sys.stderr)
         return 2
 
-    report = StaticLatencyReport(resolve_reports_dir(env, args.reports_dir), namespace=ns, profile=args.profile)
+    run_tag = args.run_tag.strip() or (f'c{args.scenario_concurrency}' if args.scenario_concurrency > 1 else '')
+    report = StaticLatencyReport(
+        resolve_reports_dir(env, args.reports_dir),
+        namespace=ns,
+        profile=args.profile,
+        report_kind='bench',
+        run_tag=run_tag,
+    )
     try:
         if not args.direct_only and not args.allow_paid_inference:
             raise BenchBlocked('Pass --allow-paid-inference to run against AGIOne, or --direct-only for local Mocker baseline.')
@@ -142,6 +153,7 @@ def main(argv=None):
             samples=args.samples,
             fixed_samples=args.fixed_samples,
             warmup=args.warmup,
+            scenario_concurrency=args.scenario_concurrency,
             concurrency_levels=args.concurrency,
             direct_only=args.direct_only,
             extra_gw_mocker_rtt_ms=gw_to_mocker_rtt,

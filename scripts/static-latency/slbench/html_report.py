@@ -94,6 +94,7 @@ def _build_waterfall_data(scenarios):
 def _build_insights(payload):
     """自动提炼本次实测的核心工程结论，展示在报告顶部摘要区。"""
     bench = payload.get('benchmark') or {}
+    sc_concurrency = bench.get('scenarioConcurrency', 1)
     scenarios = bench.get('scenarios') or []
     cal = bench.get('calibration') or {}
     insights = []
@@ -245,6 +246,7 @@ def render_html_report(payload):
     profile = payload.get('profile') or '-'
     checks = payload.get('checks') or []
     bench = payload.get('benchmark') or {}
+    sc_concurrency = bench.get('scenarioConcurrency', 1)
     scenarios = bench.get('scenarios') or []
     concurrency = bench.get('concurrency') or []
     cal = bench.get('calibration') or {}
@@ -431,6 +433,7 @@ def render_html_report(payload):
             f'<td class="num">{_fmt_num(ov.get("measuredE2eRatioPct"), "%")}</td>'
             f'<td class="num">{f"{extra:+.2f}ms" if extra is not None else "-"}</td>'
             f'<td class="num">{_fmt_num(obs.get("ttftP50Ms"), "ms", 0)} / {_fmt_num(obs.get("e2eP50Ms"), "ms", 0)}</td>'
+            f'<td class="num">{_fmt_num((g or d).get("qps"))}</td>'
             f'<td class="num">{_fmt_num(rate, "%")} / {_fmt_num(reuse, "%", 0)}</td>'
             f'</tr>'
         )
@@ -499,7 +502,7 @@ def render_html_report(payload):
             f'</tr>'
         )
 
-    # 初始化检查记录（折叠）
+    # 初始化检查记录（纯初始化报告默认展开，压测报告默认折叠）
     check_rows = ''.join(
         f'<tr><td>{escape(c.get("time", ""))}</td><td>{escape(c.get("stage", ""))}</td>'
         f'<td>{escape(c.get("target", ""))}</td>'
@@ -507,6 +510,56 @@ def render_html_report(payload):
         f'<td>{escape(c.get("detail", ""))}</td></tr>'
         for c in checks
     )
+    details_open = ' open' if not scenarios else ''
+    bench_tables_html = ''
+    if scenarios:
+        bench_tables_html = f'''
+  <section class="card">
+    <div class="card-head">
+      <h2>全场景静态耗时与占比明细表</h2>
+      <span class="meta">共 {len(scenarios)} 个测试场景（点击分组标签可快速筛选）</span>
+    </div>
+    <div class="filters">
+      <button class="filter-btn active" onclick="filterGroup('all', this)">全部</button>
+      <button class="filter-btn" onclick="filterGroup('protocol', this)">协议基线</button>
+      <button class="filter-btn" onclick="filterGroup('payload', this)">大报文 / 多帧 / Tool</button>
+      <button class="filter-btn" onclick="filterGroup('aggregate', this)">聚合策略</button>
+      <button class="filter-btn" onclick="filterGroup('failover', this)">故障转移</button>
+      <button class="filter-btn" onclick="filterGroup('fixed_ratio', this)">固定耗时占比</button>
+    </div>
+    <div class="table-wrap">
+      <table id="detailTable">
+        <thead>
+          <tr>
+            <th>场景</th><th>分组</th><th>模式</th>
+            <th>直连 E2E P50</th><th>网关 E2E P50</th>
+            <th>ΔTTFT P50</th><th>ΔE2E P50</th><th>ΔE2E P99</th>
+            <th>流式尾包 ΔTail</th><th>实测 E2E 占比</th><th>聚合增量</th>
+            <th>AGIOne 观测 TTFT/E2E</th><th>网关 QPS</th><th>成功率 / 复用率</th>
+          </tr>
+        </thead>
+        <tbody>{"".join(detail_rows)}</tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>三点对账、Mocker 服务端打点与冷启动记录</h2>
+      <span class="meta">交叉核验客户端、Mocker Server-Timing 与 AGIOne Provider 调用观测</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>场景 ID</th><th>Mocker Server-Timing P50</th><th>冷启动首包 E2E</th>
+            <th>AGIOne 观测匹配数</th><th>观测 TTFT P50</th><th>观测 E2E P50</th><th>实际命中子模型分布</th>
+          </tr>
+        </thead>
+        <tbody>{"".join(reconcile_rows)}</tbody>
+      </table>
+    </div>
+  </section>'''
 
     return f'''<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
@@ -647,9 +700,9 @@ def render_html_report(payload):
 <div class="page">
   <header class="topbar">
     <div>
-      <h1>AGIOne 网关静态耗时及占比评估报告</h1>
+      <h1>AGIOne 网关静态耗时及占比评估报告{f"（{sc_concurrency} 并发）" if sc_concurrency and sc_concurrency > 1 else ""}</h1>
       <div class="topbar-meta">
-        运行 ID：<code>{escape(run_id)}</code> · 生成时间：{escape(gen_at)} · 命名空间：<code>{escape(ns)}</code> · 测试档位：<code>{escape(profile)}</code>
+        运行 ID：<code>{escape(run_id)}</code> · 生成时间：{escape(gen_at)} · 命名空间：<code>{escape(ns)}</code> · 档位：<code>{escape(profile)}</code> · 场景并发：<code>C={sc_concurrency}</code>
       </div>
     </div>
     <div class="topbar-actions">
@@ -697,57 +750,11 @@ def render_html_report(payload):
   {bars_html}
   {ratio_html}
   {conc_html}
+  {bench_tables_html}
 
   <section class="card">
-    <div class="card-head">
-      <h2>全场景静态耗时与占比明细表</h2>
-      <span class="meta">共 {len(scenarios)} 个测试场景（点击分组标签可快速筛选）</span>
-    </div>
-    <div class="filters">
-      <button class="filter-btn active" onclick="filterGroup('all', this)">全部</button>
-      <button class="filter-btn" onclick="filterGroup('protocol', this)">协议基线</button>
-      <button class="filter-btn" onclick="filterGroup('payload', this)">大报文 / 多帧 / Tool</button>
-      <button class="filter-btn" onclick="filterGroup('aggregate', this)">聚合策略</button>
-      <button class="filter-btn" onclick="filterGroup('failover', this)">故障转移</button>
-      <button class="filter-btn" onclick="filterGroup('fixed_ratio', this)">固定耗时占比</button>
-    </div>
-    <div class="table-wrap">
-      <table id="detailTable">
-        <thead>
-          <tr>
-            <th>场景</th><th>分组</th><th>模式</th>
-            <th>直连 E2E P50</th><th>网关 E2E P50</th>
-            <th>ΔTTFT P50</th><th>ΔE2E P50</th><th>ΔE2E P99</th>
-            <th>流式尾包 ΔTail</th><th>实测 E2E 占比</th><th>聚合增量</th>
-            <th>AGIOne 观测 TTFT/E2E</th><th>成功率 / 复用率</th>
-          </tr>
-        </thead>
-        <tbody>{"".join(detail_rows)}</tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="card-head">
-      <h2>三点对账、Mocker 服务端打点与冷启动记录</h2>
-      <span class="meta">交叉核验客户端、Mocker Server-Timing 与 AGIOne Provider 调用观测</span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>场景 ID</th><th>Mocker Server-Timing P50</th><th>冷启动首包 E2E</th>
-            <th>AGIOne 观测匹配数</th><th>观测 TTFT P50</th><th>观测 E2E P50</th><th>实际命中子模型分布</th>
-          </tr>
-        </thead>
-        <tbody>{"".join(reconcile_rows)}</tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card">
-    <details>
-      <summary>初始化与环境预检明细（共 {len(checks)} 条记录，点击展开）</summary>
+    <details{details_open}>
+      <summary>初始化与环境预检明细（共 {len(checks)} 条记录，点击展开/收起）</summary>
       <div class="table-wrap" style="margin-top:12px">
         <table>
           <thead><tr><th>时间</th><th>阶段</th><th>对象</th><th>状态</th><th>说明</th></tr></thead>
