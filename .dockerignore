@@ -9,6 +9,8 @@
 !scripts/
 !scripts/aggregate-fixtures/
 !scripts/aggregate-fixtures/**
+!scripts/static-latency/
+!scripts/static-latency/**
 src/main/resources/static/
 frontend/node/
 frontend/node_modules/
