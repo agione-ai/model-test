@@ -581,7 +581,15 @@ curl -s -X POST "${MOCKER_BASE_URL:-http://127.0.0.1:8081}/mocker/0014/v1/t2a_v2
 - 首 token 返回分布。
 - 请求结束时间分布。
 - 输出 token 数分布。
-- 流式节奏模式：默认 `TOKEN_RATE`，按 token 速率模拟。
-- Chunk 间隔范围：默认 `80-250ms`。
+- 流式节奏模式：默认 `TOKEN_RATE`（按 token 速率模拟），另支持 `EVEN_DURATION`（按总耗时均摊）与 `FIXED_CHUNKS`（固定分片数，支持 0ms 零延迟突发多帧 SSE，用于网关静态耗时压测）。
+- Chunk 间隔范围：默认 `80-250ms`（在 `FIXED_CHUNKS` 模式下表示目标分片数范围）。
 
 命中错误分布时，模拟器会在首 token 前或流式输出中途主动中断，用于验证调用方的失败处理。
+
+---
+
+## AGIOne 网关静态耗时及占比独立测试套件
+
+如需剥离大模型自身推理耗时，专项评估经过 AGIOne 网关后各协议、单模型与聚合模型的静态额外耗时（$\Delta\text{TTFT}$ / $\Delta\text{E2E}$ / 单帧增量 / 并发拐点）及耗时占比，请使用完全独立的 [`scripts/static-latency/`](scripts/static-latency/) 套件（独立 `92xxx` 编号段、独立命名空间 `gw-static` 与独立报告目录 `reports/static-latency/`，与原有聚合策略测试互不混用）。
+
+完整使用说明见 [AGIOne 网关静态耗时及占比评估手册](docs/static-latency-benchmark.md)。

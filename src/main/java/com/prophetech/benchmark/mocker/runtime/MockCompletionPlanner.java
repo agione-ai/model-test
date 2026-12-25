@@ -70,11 +70,23 @@ public class MockCompletionPlanner {
     }
 
     private int contentChunkCount(ModelMockerConfig config, long firstTokenDelayMs, long completionDelayMs, int outputTokens) {
+        if (config.streamPacingMode() == com.prophetech.benchmark.mocker.model.StreamPacingMode.FIXED_CHUNKS) {
+            // 静态基准压测模式：即便延迟为 0ms 也按配置的分片数突发输出，便于测量网关逐帧 SSE 转发开销。
+            long rawMin = config.minChunkIntervalMs();
+            long rawMax = config.maxChunkIntervalMs();
+            if (rawMin <= 0 && rawMax <= 0) {
+                return 32;
+            }
+            long minChunks = Math.max(1, rawMin);
+            long maxChunks = Math.max(minChunks, rawMax);
+            long sampled = nextLongInclusive(minChunks, maxChunks);
+            return Math.toIntExact(Math.min(1_200, Math.max(1, sampled)));
+        }
         long remainingDelay = Math.max(0, completionDelayMs - firstTokenDelayMs);
         if (remainingDelay == 0) {
             return 1;
         }
-        if (config.streamPacingMode().name().equals("EVEN_DURATION")) {
+        if (config.streamPacingMode() == com.prophetech.benchmark.mocker.model.StreamPacingMode.EVEN_DURATION) {
             return Math.min(600, Math.max(20, Math.max(1, outputTokens / 200)));
         }
         long minInterval = Math.max(1, config.minChunkIntervalMs());

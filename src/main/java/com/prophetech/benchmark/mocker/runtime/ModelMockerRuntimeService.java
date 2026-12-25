@@ -14,6 +14,7 @@ import com.prophetech.benchmark.mocker.service.ModelMockerService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,12 +22,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 
 @Service
 public class ModelMockerRuntimeService {
     private static final String GENERIC_AUTH_FAILURE = "Invalid model mocker access key.";
     private static final String GENERIC_RUNTIME_FAILURE = "Model mocker interrupted the response.";
+    public static final String HEADER_SERVER_TIMING = "Server-Timing";
+    public static final String HEADER_MOCKER_CODE = "X-Mocker-Code";
+    public static final String HEADER_MOCKER_PLAN_MS = "X-Mocker-Plan-Ms";
+    public static final String HEADER_MOCKER_PLANNED_FIRST_MS = "X-Mocker-Planned-First-Ms";
+    public static final String HEADER_MOCKER_PLANNED_TOTAL_MS = "X-Mocker-Planned-Total-Ms";
+    public static final String HEADER_MOCKER_CHUNK_COUNT = "X-Mocker-Chunk-Count";
 
     private final ModelMockerService mockerService;
     private final MockCompletionPlanner planner;
@@ -61,6 +69,7 @@ public class ModelMockerRuntimeService {
     }
 
     public ResponseEntity<StreamingResponseBody> handle(String mockerCode, String requestBodyText, HttpServletRequest request) {
+        long receivedNanos = System.nanoTime();
         ModelMockerConfig config = mockerService.requireEnabledConfig(mockerCode);
         if (!accessKeyValidator.validate(config, request)) {
             MockerMonitoringContext context = monitoringService.begin(config, request, streamRequested(requestBodyText));
@@ -69,33 +78,46 @@ public class ModelMockerRuntimeService {
         }
 
         if (taskQueryRequested(config.protocol(), request)) {
-            return queryTask(config, request);
+            return queryTask(config, request, receivedNanos);
         }
         if ("GET".equalsIgnoreCase(request.getMethod())) {
             return json(HttpStatus.METHOD_NOT_ALLOWED, errorPayload(config.protocol(), "GET is only supported for task query endpoints."));
         }
         if (taskCreateRequested(config.protocol(), request)) {
-            return createTask(config, requestBodyText, request);
+            return createTask(config, requestBodyText, request, receivedNanos);
         }
 
         MockProtocolRenderer renderer = rendererRegistry.get(config.protocol());
         MockCompletionPlan plan = planner.plan(config, requestBodyText);
+        long plannedNanos = System.nanoTime();
         MockerMonitoringContext context = monitoringService.begin(config, request, plan.stream());
         if (plan.stream()) {
-            return stream(context, plan, renderer);
+            return stream(context, plan, renderer, receivedNanos, plannedNanos);
         }
-        return nonStream(context, plan, renderer);
+        return nonStream(context, plan, renderer, receivedNanos, plannedNanos);
     }
 
-    private ResponseEntity<StreamingResponseBody> createTask(ModelMockerConfig config, String requestBodyText, HttpServletRequest request) {
+    private ResponseEntity<StreamingResponseBody> createTask(
+            ModelMockerConfig config,
+            String requestBodyText,
+            HttpServletRequest request,
+            long receivedNanos
+    ) {
         MockTaskProtocolRenderer renderer = taskRendererRegistry.get(config.protocol());
         MockCompletionPlan plan = planner.plan(config, requestBodyText);
+        long plannedNanos = System.nanoTime();
         MockerMonitoringContext context = monitoringService.begin(config, request, false);
         MockerMediaTask task = taskStore.create(config, plan, context);
-        return json(HttpStatus.OK, renderer.create(task));
+        byte[] payloadBytes = JSON.toJSONBytes(renderer.create(task));
+        HttpHeaders headers = timingHeaders(config.code(), plan, receivedNanos, plannedNanos, System.nanoTime());
+        return jsonBytes(HttpStatus.OK, payloadBytes, headers);
     }
 
-    private ResponseEntity<StreamingResponseBody> queryTask(ModelMockerConfig config, HttpServletRequest request) {
+    private ResponseEntity<StreamingResponseBody> queryTask(
+            ModelMockerConfig config,
+            HttpServletRequest request,
+            long receivedNanos
+    ) {
         MockTaskProtocolRenderer renderer = taskRendererRegistry.get(config.protocol());
         MockerMonitoringContext context = monitoringService.begin(config, request, false);
         Instant startedAt = Instant.now();
@@ -103,18 +125,49 @@ public class ModelMockerRuntimeService {
         ResponseEntity<StreamingResponseBody> response = taskStore.find(config.code(), taskId)
                 .map(task -> {
                     monitoringService.recordCompletion(context, new TokenUsage(0, 0, 0), true, false, null, elapsedMs(startedAt));
-                    return json(HttpStatus.OK, renderer.query(task));
+                    byte[] payloadBytes = JSON.toJSONBytes(renderer.query(task));
+                    HttpHeaders headers = taskQueryTimingHeaders(config.code(), receivedNanos, System.nanoTime());
+                    return jsonBytes(HttpStatus.OK, payloadBytes, headers);
                 })
                 .orElseGet(() -> {
                     monitoringService.recordCompletion(context, new TokenUsage(0, 0, 0), false, false, null, elapsedMs(startedAt));
-                    return json(HttpStatus.NOT_FOUND, renderer.notFound(taskId));
+                    byte[] payloadBytes = JSON.toJSONBytes(renderer.notFound(taskId));
+                    HttpHeaders headers = taskQueryTimingHeaders(config.code(), receivedNanos, System.nanoTime());
+                    return jsonBytes(HttpStatus.NOT_FOUND, payloadBytes, headers);
                 });
         return response;
     }
 
-    private ResponseEntity<StreamingResponseBody> nonStream(MockerMonitoringContext context, MockCompletionPlan plan, MockProtocolRenderer renderer) {
+    private ResponseEntity<StreamingResponseBody> nonStream(
+            MockerMonitoringContext context,
+            MockCompletionPlan plan,
+            MockProtocolRenderer renderer,
+            long receivedNanos,
+            long plannedNanos
+    ) {
         boolean interrupted = plan.firstTokenError() || plan.completionError();
         HttpStatus status = interrupted ? HttpStatus.INTERNAL_SERVER_ERROR : HttpStatus.OK;
+        if (plan.completionDelayMs() <= 0) {
+            // 0ms 静态基准场景预先序列化，避免 Thread.sleep(0) 调度抖动并在 Server-Timing 中精确体现服务端总开销。
+            JSONObject payload = interrupted ? renderer.error(GENERIC_RUNTIME_FAILURE) : renderer.nonStream(plan);
+            byte[] payloadBytes = JSON.toJSONBytes(payload);
+            HttpHeaders headers = timingHeaders(plan.config().code(), plan, receivedNanos, plannedNanos, System.nanoTime());
+            StreamingResponseBody body = outputStream -> {
+                monitoringService.virtualTaskStarted();
+                try {
+                    outputStream.write(payloadBytes);
+                    outputStream.flush();
+                    monitoringService.recordCompletion(context, plan, !interrupted, interrupted);
+                } finally {
+                    monitoringService.virtualTaskFinished();
+                }
+            };
+            return ResponseEntity.status(status)
+                    .headers(headers)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body);
+        }
+        HttpHeaders headers = timingHeaders(plan.config().code(), plan, receivedNanos, plannedNanos, null);
         StreamingResponseBody body = outputStream -> {
             monitoringService.virtualTaskStarted();
             try {
@@ -131,11 +184,19 @@ public class ModelMockerRuntimeService {
             }
         };
         return ResponseEntity.status(status)
+                .headers(headers)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body);
     }
 
-    private ResponseEntity<StreamingResponseBody> stream(MockerMonitoringContext context, MockCompletionPlan plan, MockProtocolRenderer renderer) {
+    private ResponseEntity<StreamingResponseBody> stream(
+            MockerMonitoringContext context,
+            MockCompletionPlan plan,
+            MockProtocolRenderer renderer,
+            long receivedNanos,
+            long plannedNanos
+    ) {
+        HttpHeaders headers = timingHeaders(plan.config().code(), plan, receivedNanos, plannedNanos, null);
         StreamingResponseBody body = outputStream -> {
             monitoringService.virtualTaskStarted();
             boolean recorded = false;
@@ -152,6 +213,7 @@ public class ModelMockerRuntimeService {
             }
         };
         return ResponseEntity.ok()
+                .headers(headers)
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noCache())
                 .header("X-Accel-Buffering", "no")
@@ -162,6 +224,59 @@ public class ModelMockerRuntimeService {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(outputStream -> writeJson(outputStream, payload));
+    }
+
+    private ResponseEntity<StreamingResponseBody> jsonBytes(HttpStatus status, byte[] payloadBytes, HttpHeaders headers) {
+        return ResponseEntity.status(status)
+                .headers(headers)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(outputStream -> {
+                    outputStream.write(payloadBytes);
+                    outputStream.flush();
+                });
+    }
+
+    private HttpHeaders timingHeaders(
+            String mockerCode,
+            MockCompletionPlan plan,
+            long receivedNanos,
+            long plannedNanos,
+            Long renderedNanos
+    ) {
+        HttpHeaders headers = new HttpHeaders();
+        double planMs = nanosToMs(plannedNanos - receivedNanos);
+        StringBuilder timing = new StringBuilder();
+        timing.append("mocker_plan;dur=").append(formatMs(planMs));
+        if (renderedNanos != null) {
+            double renderMs = nanosToMs(renderedNanos - plannedNanos);
+            double totalMs = nanosToMs(renderedNanos - receivedNanos);
+            timing.append(", mocker_render;dur=").append(formatMs(renderMs));
+            timing.append(", mocker_total;dur=").append(formatMs(totalMs));
+        }
+        headers.set(HEADER_SERVER_TIMING, timing.toString());
+        headers.set(HEADER_MOCKER_CODE, mockerCode);
+        headers.set(HEADER_MOCKER_PLAN_MS, formatMs(planMs));
+        headers.set(HEADER_MOCKER_PLANNED_FIRST_MS, String.valueOf(plan.firstTokenDelayMs()));
+        headers.set(HEADER_MOCKER_PLANNED_TOTAL_MS, String.valueOf(plan.completionDelayMs()));
+        headers.set(HEADER_MOCKER_CHUNK_COUNT, String.valueOf(plan.contentChunkCount()));
+        return headers;
+    }
+
+    private HttpHeaders taskQueryTimingHeaders(String mockerCode, long receivedNanos, long finishedNanos) {
+        HttpHeaders headers = new HttpHeaders();
+        double totalMs = nanosToMs(finishedNanos - receivedNanos);
+        headers.set(HEADER_SERVER_TIMING, "mocker_total;dur=" + formatMs(totalMs));
+        headers.set(HEADER_MOCKER_CODE, mockerCode);
+        headers.set(HEADER_MOCKER_PLAN_MS, formatMs(totalMs));
+        return headers;
+    }
+
+    private double nanosToMs(long nanos) {
+        return Math.max(0L, nanos) / 1_000_000.0d;
+    }
+
+    private String formatMs(double ms) {
+        return String.format(Locale.ROOT, "%.3f", ms);
     }
 
     private void writeJson(java.io.OutputStream outputStream, JSONObject payload) throws java.io.IOException {

@@ -9,7 +9,7 @@ export type MockerProtocol =
   'MINIMAX_SPEECH_T2A'
 export type AccessKeyMode = 'ANY' | 'SINGLE' | 'MULTIPLE'
 export type DistributionOutcome = 'SUCCESS' | 'ERROR'
-export type StreamPacingMode = 'TOKEN_RATE' | 'EVEN_DURATION'
+export type StreamPacingMode = 'TOKEN_RATE' | 'EVEN_DURATION' | 'FIXED_CHUNKS'
 
 export interface DistributionBucket {
   weight: number

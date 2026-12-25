@@ -162,6 +162,7 @@ function save() {
                 <select v-model="form.streamPacingMode">
                   <option value="TOKEN_RATE">按 token 速率模拟</option>
                   <option value="EVEN_DURATION">按总耗时均摊</option>
+                  <option value="FIXED_CHUNKS">固定分片数（零延迟多帧基准）</option>
                 </select>
               </div>
               <div class="field-block">
