@@ -151,18 +151,18 @@ class AgioneClient:
             raise BenchBlocked(f'{path}: {type(exc).__name__}; check network/TLS.') from None
         if not isinstance(payload, dict):
             raise BenchBlocked(f'{path}: HTTP {status}, non-JSON response.')
-        biz = payload.get('status')
-        if status != 200 or biz not in (0, 200, 'SUCCESS', None) and 'data' not in payload:
-            raise BenchBlocked(f'{path}: HTTP {status}, business status={biz}.')
-        if biz not in (0, 200, 'SUCCESS', None):
-            raise BenchBlocked(f'{path}: HTTP {status}, business status={biz}.')
-        return payload.get('data')
+        # AGIOne 管理接口统一返回 status/code 与 result/data 字段，兼容两套字段名。
+        biz = payload.get('status', payload.get('code'))
+        if status not in (200, 201) or biz not in (0, 200, 'SUCCESS'):
+            msg = payload.get('message') or payload.get('msg') or ''
+            suffix = f' ({msg})' if msg else ''
+            raise BenchBlocked(f'{path}: HTTP {status}, business status={biz}{suffix}.')
+        return payload.get('result', payload.get('data'))
 
     def pages(self, role, path, **query):
-        """通用分页拉取（兼容 AGIOne records/list/rows 结构）。"""
-        page = 1
-        while page <= 50:
-            data = self.call(role, path, query={**query, 'current': page, 'size': 50, 'pageNum': page, 'pageSize': 50})
+        """通用分页拉取（对齐 AGIOne current/size + records/pages 契约）。"""
+        for page in range(1, 31):
+            data = self.call(role, path, query={**query, 'current': page, 'size': 100})
             if isinstance(data, list):
                 yield from data
                 return
@@ -172,9 +172,12 @@ class AgioneClient:
             if not isinstance(items, list) or not items:
                 return
             yield from items
-            if len(items) < 50:
+            total_pages = data.get('pages')
+            if total_pages is not None:
+                if page >= int(total_pages):
+                    return
+            elif len(items) < 100:
                 return
-            page += 1
 
     def provider_calls(self, model_root_id, hour_start):
         """按整点窗口查询 AGIOne Provider 调用观测记录，用于三点耗时对账。"""
