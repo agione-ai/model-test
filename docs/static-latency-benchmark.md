@@ -87,7 +87,8 @@ python3 scripts/static-latency/init_static_models.py \
 
 ## 四、报告解读
 
-报告默认输出至 `reports/static-latency/<run-id>/`（含 `report.json` 与 6 工作表 `report.xlsx`）：
+报告默认输出至 `reports/static-latency/<run-id>/`，同时生成 **`report.html`**（自包含离线单文件可视化报告，支持筛选、深浅色切换与打印/导出 PDF）、**`report.json`** 与 6 工作表 **`report.xlsx`**：
+- 如需将历史 `report.json` 单独转换为 HTML，可执行：`python3 scripts/static-latency/slbench/html_report.py reports/static-latency/<run-id>/report.json`
 1. **总览结论**：各场景直连/网关 TTFT & E2E P50/P99、净增 $\Delta T$、纯网关计算开销、流式单帧增量、实测占比、成功率与连接复用率。
 2. **真实模型占比推算**：基于 0ms $\Delta T$ 映射至 4 档典型真实模型的 TTFT/E2E 等效占比。
 3. **聚合与特性增量**：5 种聚合策略与 Failover 相对单模型的额外静态开销、收费 vs 免费计费开销。

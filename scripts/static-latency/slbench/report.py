@@ -5,6 +5,8 @@ from pathlib import Path
 import secrets
 from zoneinfo import ZoneInfo
 
+from .html_report import write_html_report
+
 TZ = ZoneInfo('Asia/Shanghai')
 
 
@@ -65,9 +67,10 @@ class StaticLatencyReport:
         json_path = self.out_dir / 'report.json'
         json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
 
+        html_path = write_html_report(self.out_dir / 'report.html', payload)
         xlsx_path = self.out_dir / 'report.xlsx'
         excel_written = self._write_excel(xlsx_path, payload)
-        self._print_terminal_summary(json_path, xlsx_path if excel_written else None)
+        self._print_terminal_summary(json_path, html_path, xlsx_path if excel_written else None)
         return self.exit_code()
 
     def _write_excel(self, xlsx_path, payload):
@@ -220,7 +223,7 @@ class StaticLatencyReport:
         wb.close()
         return True
 
-    def _print_terminal_summary(self, json_path, xlsx_path):
+    def _print_terminal_summary(self, json_path, html_path, xlsx_path):
         print('\n================ AGIOne 网关静态耗时及占比评估概述 ================')
         print(f'运行 ID: {self.run_id} | 命名空间: {self.namespace or "-"} | 档位: {self.profile}')
         if self.benchmark:
@@ -270,6 +273,7 @@ class StaticLatencyReport:
             for chk in self.checks:
                 print(f"- [{chk['status']}] {chk['stage']} | {chk['target']}: {chk['detail']}")
         print('-------------------------------------------------------------------')
+        print(f'HTML 报告:  {html_path}')
         print(f'JSON 报告:  {json_path}')
         if xlsx_path:
             print(f'Excel 报告: {xlsx_path}')

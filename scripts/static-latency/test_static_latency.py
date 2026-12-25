@@ -234,6 +234,12 @@ class StaticLatencySuiteTest(unittest.TestCase):
                 code = report.finish()
                 self.assertEqual(code, 0)
                 self.assertTrue((report.out_dir / 'report.json').is_file())
+                html_file = report.out_dir / 'report.html'
+                self.assertTrue(html_file.is_file())
+                html_text = html_file.read_text(encoding='utf-8')
+                self.assertIn('AGIOne 网关静态耗时及占比评估报告', html_text)
+                self.assertIn('chat-0ms-json', html_text)
+                self.assertIn('<svg', html_text)
 
 
 if __name__ == '__main__':
