@@ -79,3 +79,22 @@ bash scripts/static-latency/run_protocol_contract_full.sh --run http://PRIVATE_I
 - 响应方向：覆盖 JSON/SSE 正例、握手前拒绝、429 和 503；检查媒体类型、网关生成的请求 ID、流式防缓存、`Retry-After` 与 `x-should-retry`。非 SSE 的 `Cache-Control` 和按协议选取的上游限流额度头仅观测，未冻结为客户访问契约。请求 ID 验证网关生成与可关联性，不等同于对照内部调用记录。
 - 全量阶段使用版本化的合成参数和 SSE 请求模板，重新生成 nonce 并从当轮调用验证后回填。错误映射与透传独立判定；非 Chat 上追加的 `[DONE]` 单列观测，不当成带序号的 Responses 事件。历史用例的旧结果不会进入报告。
 - `report.html` / `report.json` 按用例展示判定及关联请求 ID、nonce、异常字段和证据。退出非零包括未通过、阻塞或证据不足，报告仍会生成。真实模型专项不属于这轮隔离 Mock 回归；T079 暂挂，`store` 不参与比较，`null` 保留独立观察，不调整网关策略。
+
+### 单独复测 `tool_choice` 枚举并更新旧报告
+
+这 24 条只对比直连和经网关的枚举实际取值。允许观察 `/tool_choice`、`/tool_choice/type` 的 `auto`、`none`、`required`、`any`，不开放其他路径的日志。夹具仍只接受强制指定合成工具，400 负例通过不等于真实模型支持该模式。
+
+```bash
+mkdir reports/tool-contract/choice-retest-unique
+start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+python3 scripts/static-latency/run_tool_contract_replay.py --mock-base-url http://PRIVATE_IP:APP_PORT \
+  --suite tool-choice-modes --run --report reports/tool-contract/choice-retest-unique/replay.jsonl
+docker logs --since "$start" MODEL_TESTER_CONTAINER 2>&1 | grep ' TOOL_FIXTURE_EVIDENCE ' \
+  > reports/tool-contract/choice-retest-unique/mock-evidence.log
+python3 scripts/static-latency/render_protocol_contract_report.py ORIGINAL_REPORT_DIR \
+  --parameter-retest reports/tool-contract/choice-retest-unique \
+  --html reports/tool-contract/choice-retest-unique/report.html \
+  --json reports/tool-contract/choice-retest-unique/report.json
+```
+
+更新报告时，24 条复测记录必须与旧报告中的未验证记录逐条匹配；Header 及其他套件保留旧证据，不重测也不覆盖。取证没有唯一匹配的请求仍标记为未验证。

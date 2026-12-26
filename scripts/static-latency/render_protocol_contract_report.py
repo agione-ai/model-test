@@ -9,6 +9,7 @@ from pathlib import Path
 from compare_feature_contract_evidence import compare as compare_feature
 from compare_tool_contract_evidence import compare as compare_body
 from slbench.tool_fixture_provision import SPECS
+from run_tool_contract_replay import CHOICE_MODES
 
 
 NEGATIVE_PARAMETERS = {'tool_choice_auto', 'tool_choice_none', 'tool_choice_required', 'tool_choice_any', 'result_is_error_true'}
@@ -158,7 +159,38 @@ def feature_rows(suite, report, lookup):
                     [x for x in diff if x['path'] == 'cachePolicyVerdict'] if state == 'pass' else [])
 
 
-def write_html(path, rows):
+def replace_choice_cases(records, directory):
+    """只替换上一版的 24 条未验证样本；其他套件继续使用原请求证据。"""
+    def key(row):
+        return tuple(row[field] for field in ('protocol', 'version', 'entry', 'case'))
+
+    original = {key(row): row for row in records if row['suite'] == 'parameters'
+                and row['status'] == 'unverified' and row['case'].split('/')[0] in CHOICE_MODES}
+    raw = read(directory / 'replay.jsonl', lines=True)
+    lookup = evidence(directory / 'mock-evidence.log', 'TOOL')
+    retested = list(replay_rows(raw, lookup))
+    fresh = {key(row): row for row in retested}
+    if len(original) != 24 or len(retested) != 24 or fresh.keys() != original.keys():
+        raise ValueError('Tool-choice retest must match all 24 original unverified cases, without duplicates.')
+
+    def observed_choice(body):
+        choice = body.get('tool_choice')
+        return choice.get('type') if isinstance(choice, dict) else choice
+
+    for row, source in zip(retested, raw):
+        previous = original[key(row)]
+        row['observations'].append(issue('retest/previous-request', 'original unverified sample',
+                                         {'requestId': previous['requestId'], 'nonce': previous['nonce']}))
+        received = [e for e in lookup.get(row['nonce'], []) if e.get('mockerCode') == SPECS[row['protocol']].code
+                    and e.get('stage') == 'call']
+        if len(received) == 1:
+            row['observations'].append(issue(
+                '/tool_choice/type' if row['protocol'] == 'messages' else '/tool_choice',
+                observed_choice(source.get('sent', {})), observed_choice(received[0]['body'])))
+    return [fresh[key(row)] if row['suite'] == 'parameters' and key(row) in fresh else row for row in records]
+
+
+def write_html(path, rows, choice_retest=False):
     def enc(data):
         return escape(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False))
 
@@ -173,7 +205,10 @@ def write_html(path, rows):
         out.write('''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>AGIOne 三协议兼容性回归</title><style>body{font:15px system-ui;margin:2rem;color:#192638;background:#f6f8fb}table{border-collapse:collapse;width:100%;background:white}td,th{padding:.5rem;border:1px solid #dbe3ed;text-align:left;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.fail,.blocked{color:#a41425}.pass{color:#176546}summary{cursor:pointer}.scroll{overflow-x:auto}</style>
 <h1>AGIOne 三协议兼容性回归</h1><p>隔离 Mock：Chat Completions、Responses、Messages（两个版本）。本轮不改变 AGIOne 参数策略，不重测真实模型、T079 或 store。Mock 缓存不代表供应商命中。仅观测不等于通过。</p>
-<p>下表按用例计数；同一请求可能存在多条异常。没有唯一关联证据时，不把字段判为被删除。SSE 中非 Chat 尾随 [DONE] 单列观测，分别断言协议终止事件与完整载荷。</p><ul>''')
+<p>下表按用例计数；同一请求可能存在多条异常。没有唯一关联证据时，不把字段判为被删除。SSE 中非 Chat 尾随 [DONE] 单列观测，分别断言协议终止事件与完整载荷。</p>''')
+        if choice_retest:
+            out.write('<p>增量复测：仅替换 tool_choice 的 24 条未验证记录，展示本次请求和上一版请求关联；Header 与其他套件沿用原始证据，未重新测试或修复。</p>')
+        out.write('<ul>')
         for suite in dict.fromkeys(row['suite'] for row in rows):
             counts = Counter(row['status'] for row in rows if row['suite'] == suite)
             out.write(f'<li>{enc(suite)}：{enc("，".join(f"{LABELS[s]} {n}" for s, n in counts.items()))}</li>')
@@ -191,6 +226,7 @@ def main():
     parser.add_argument('directory', type=Path)
     parser.add_argument('--html', type=Path, required=True)
     parser.add_argument('--json', type=Path, required=True)
+    parser.add_argument('--parameter-retest', type=Path, help='包含 replay.jsonl 和 mock-evidence.log 的 24 条 tool_choice 复测目录。')
     args = parser.parse_args()
     root = args.directory
     records = list(summarize_headers(read(root / 'headers-final-checked.json')))
@@ -201,6 +237,8 @@ def main():
     feature = evidence(root / 'mock-evidence.log', 'FEATURE')
     for suite in ('features', 'cache'):
         records.extend(feature_rows(suite, read(root / f'{suite}.json'), feature))
+    if args.parameter_retest:
+        records = replace_choice_cases(records, args.parameter_retest)
     for suite, expected in EXPECTED_SIZES.items():
         actual = sum(r['suite'] == suite for r in records)
         if actual != expected:
@@ -210,7 +248,7 @@ def main():
     with args.json.open('x', encoding='utf-8') as out:
         json.dump(records, out, ensure_ascii=False, indent=2)
         out.write('\n')
-    write_html(args.html, records)
+    write_html(args.html, records, choice_retest=bool(args.parameter_retest))
     return int(any(r['status'] in ('fail', 'unverified', 'blocked') for r in records))
 
 

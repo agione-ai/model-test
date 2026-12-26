@@ -27,6 +27,13 @@ def materialize(parameters, sse):
 
 
 BASELINES = Path(__file__).resolve().parent / 'fixtures' / 'tool-contract'
+CHOICE_MODES = {'tool_choice_auto', 'tool_choice_none', 'tool_choice_required', 'tool_choice_any'}
+
+
+def selected(row, suite):
+    if suite == 'tool-choice-modes':
+        return row['suite'] == 'parameters' and row['scenario'] in CHOICE_MODES and row['phase'] == 'call'
+    return suite == 'all' or row['suite'] == suite
 
 
 def request_payload(row, reuse_nonce=None):
@@ -97,15 +104,16 @@ def main():
     p.add_argument('--mock-base-url', required=True)
     p.add_argument('--parameters', type=Path, default=BASELINES / 'parameters.jsonl')
     p.add_argument('--sse', type=Path, default=BASELINES / 'sse.json')
-    p.add_argument('--suite', choices=('all', 'parameters', 'sse'), default='all')
+    p.add_argument('--suite', choices=('all', 'parameters', 'sse', 'tool-choice-modes'), default='all')
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--run', action='store_true')
     args = p.parse_args()
     if args.report.exists():
         p.error('--report must be a new file')
     try:
-        cases = [row for row in materialize(args.parameters, args.sse)
-                 if args.suite == 'all' or row['suite'] == args.suite]
+        cases = [row for row in materialize(args.parameters, args.sse) if selected(row, args.suite)]
+        if args.suite == 'tool-choice-modes' and len(cases) != 24:
+            raise ValueError('The frozen tool-choice baseline must have 24 cases.')
         for row in cases:
             if not row.get('excluded'):
                 request_payload(row)
