@@ -9,9 +9,10 @@ from pathlib import Path
 from render_expanded_contract_report import analyze
 from render_protocol_contract_report import body_evidence, entry as report_entry, evidence, issue, parameter_path, read, rid
 from slbench.header_fixture_probe import evaluate, parse_evidence
+from slbench.interface_acceptance import POLICY, observe_request_shapes
 from slbench.interface_profile import CAPABILITIES
 
-LABELS = {'pass': '通过', 'fail': '接口差异', 'unverified': '未验证'}
+LABELS = {'pass': '通过', 'observed': '已观测（不阻断）', 'fail': '接口差异', 'unverified': '未验证'}
 SUITES = {'headers': '双向 Header', 'body': '请求体与标准响应', 'terminal': 'Responses 截断终态',
           'tools': '工具调用与回填', 'structured': '结构化输出', 'png': '内联 PNG',
           'reasoning-parameters': '思考参数', 'reasoning-wire': '思考响应及回填', 'reasoning-preflight': '思考路由回读',
@@ -26,7 +27,7 @@ def header_pairs(cases, lines):
     nonces = {r[side]['nonce'] for r in cases for side in ('direct', 'gateway')}
     received = parse_evidence(lines, nonces)
     for case in cases:
-        checked = evaluate(case, received)
+        checked = evaluate(case, received, text_rejection_is_bad_request=True)
         by_side = {}
         for side in ('direct', 'gateway'):
             row = case[side]
@@ -89,10 +90,12 @@ def body_pairs(cases, logs, tool_logs=None):
         if 'doneSentinel' in raw:
             item['observations'].append({'path': 'response/sse/[DONE]', 'actual': raw['doneSentinel']})
         if raw.get('clientCheck') and raw.get('contentType') != raw.get('expectedContentType'):
-            item['status'] = 'fail'
+            if item['status'] not in ('unverified', 'blocked'):
+                item['status'] = 'fail'
             item['checks'].append({'path': 'response/content-type', 'expected': raw.get('expectedContentType'), 'actual': raw.get('contentType')})
         if raw.get('errorCode') is not None:
             item['errorCode'] = raw['errorCode']
+        observe_request_shapes(raw, item)
         if entry in pairs[base]:
             raise ValueError(f'Duplicate baseline or gateway result: {base!r}')
         if raw.get('legacy'):
@@ -105,7 +108,7 @@ def body_pairs(cases, logs, tool_logs=None):
 
 def aggregate(suite, slug, version, name, sides):
     d, g = sides.get('direct'), sides.get('gateway')
-    if not d or not g or d['status'] != 'pass' or g['status'] not in ('pass', 'fail'):
+    if not d or not g or d['status'] != 'pass' or g['status'] not in ('pass', 'fail', 'observed'):
         verdict = 'unverified'
     else:
         verdict = g['status']
@@ -149,8 +152,11 @@ def write_report(path, report):
     with path.open('x', encoding='utf-8') as out:
         out.write('''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>场景 3 · 接口兼容性对照</title><style>body{font:15px system-ui;color:#192638;background:#f7f9fc;margin:2rem}table{border-collapse:collapse;background:white;width:100%}th,td{padding:.55rem;border:1px solid #dce4ee;vertical-align:top;text-align:left}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}.fail{color:#a42432}.pass{color:#156339}.unverified{color:#84500f}summary{cursor:pointer}</style></head><body><h1>场景 3 · AGIOne 接口兼容性对照</h1><p>同协议、同一隔离 Mock：每行比较直连与经网关。仅允许必要的凭据替换、请求 ID 重建、模型路由别名等预期变换；不比较合成 nonce 字面值。未使用能力和非接口事项不计失败。</p>''')
         out.write('<p><strong>' + enc(' · '.join(f'{LABELS[k]} {report["counts"].get(k, 0)}' for k in LABELS)) + '</strong></p>')
-        out.write(f'<p>执行档：{enc(report["profile"])}。选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。'
+        out.write(f'<p>执行档：{enc(report["profile"])}。验收口径：{enc(report["acceptancePolicy"])}。'
+                  f'选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。'
                   '本轮仅为 Mock 上游，不证明生产模型或权限。</p>')
+        out.write('<p>通用文本请求拒绝按 400 / provider_invalid_request 判定。未传 stream 补 false，以及已列入兼容探针的非标准显式 null 省略，'
+                  '只在收包和其他断言有效时单列观测。错误参数路径与 SSE 终态仍严格对照。</p>')
         if report.get('coverage'):
             out.write('<p><a href="coverage.json">旧版逐条覆盖映射</a>：' + enc(report['coverage']) + '。旧记录数和本轮配对数不能直接相加。</p>')
         for family in GROUPS:
@@ -183,14 +189,15 @@ def main():
     with logs_path.open(encoding='utf-8') as log:
         rows = list(header_pairs(header, log))
     rows.extend(body_pairs(bodies, evidence(logs_path, 'EXPANDED'), evidence(logs_path, 'TOOL')))
-    rows.sort(key=lambda r: (r['status'] == 'pass', r['suite'], r['protocol'] or '', r['version'] or '', r['case']))
+    order = {'fail': 0, 'unverified': 1, 'observed': 2, 'pass': 3}
+    rows.sort(key=lambda r: (order[r['status']], r['suite'], r['protocol'] or '', r['version'] or '', r['case']))
     selected = session['capabilities']
     profile = session.get('profile', 'core')
     coverage = read(root / 'coverage.json')
     missing = missing_mappings(coverage, rows)
     if missing:
         raise ValueError(f'Complete profile missing {len(missing)} historical coverage mappings.')
-    report = {'startedAt': session['startedAt'], 'scope': session['scope'], 'profile': profile,
+    report = {'startedAt': session['startedAt'], 'scope': session['scope'], 'profile': profile, 'acceptancePolicy': POLICY,
               'targets': session['targets'], 'thinkingTargets': session['thinkingTargets'],
               'coverage': Counter(r['disposition'] for r in coverage),
               'selectedCapabilities': selected, 'excluded': [*(r for r in EXCLUDED if profile != 'full' or r != '非代表性参数组合和并发压测'),
@@ -201,7 +208,7 @@ def main():
         out.write('\n')
     write_report(root / 'report.html', report)
     print(dict(report['counts']))
-    return int(any(r['status'] != 'pass' for r in rows))
+    return int(any(r['status'] in ('fail', 'unverified') for r in rows))
 
 
 if __name__ == '__main__':

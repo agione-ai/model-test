@@ -139,10 +139,13 @@ def parse_evidence(lines, nonces):
     return found
 
 
-def evaluate(case, evidence):
+def evaluate(case, evidence, *, text_rejection_is_bad_request=False):
     slug, scenario = case['protocol'], case['scenario']
     direct, gateway = case['direct'], case['gateway']
     rows = []
+    # 独立历史专项可沿用已冻结口径；现行接口档显式采用文本请求拒绝契约。
+    reject_http = 400 if text_rejection_is_bad_request else 502
+    reject_code = 'provider_invalid_request' if text_rejection_is_bad_request else 'model_unavailable'
 
     def check(path, expected, actual, status=None):
         rows.append({'path': path, 'expected': expected, 'actual': actual,
@@ -200,14 +203,14 @@ def evaluate(case, evidence):
             check(f'{prefix}/rate-limit', '77', lookup('x-ratelimit-limit-requests', 'anthropic-ratelimit-requests-limit'))
         else:
             if scenario != 'fault':
-                check(f'{prefix}/http', 502 if scenario == 'reject' else SCENARIOS[scenario], obs['http'])
+                check(f'{prefix}/http', reject_http if scenario == 'reject' else SCENARIOS[scenario], obs['http'])
             else:
                 check(f'{prefix}/http-error', True, 500 <= obs['http'] < 600)
             check(f'{prefix}/gateway-request-id', True, bool(rid and rid != '[other]' and rid != 'mock-' + nonce))
             check(f'{prefix}/retry-after', '30' if scenario == 'limited' else None, h.get('retry-after'))
             check(f'{prefix}/x-should-retry', 'false' if scenario == 'quota' else None, h.get('x-should-retry'))
             if scenario == 'reject':
-                check(f'{prefix}/error/code', 'model_unavailable', err.get('code'))
+                check(f'{prefix}/error/code', reject_code, err.get('code'))
             if scenario == 'quota':
                 check(f'{prefix}/error/code', 'model_service_rate_limited', err.get('code'))
             check(f'{prefix}/rate-limit', 'no frozen external contract', lookup('x-ratelimit-limit-requests', 'anthropic-ratelimit-requests-limit'), 'observed')

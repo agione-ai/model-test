@@ -2,13 +2,61 @@ import unittest
 from unittest.mock import patch
 
 from render_interface_contract_report import aggregate, body_pairs
-from slbench.header_fixture_probe import probe
+from slbench.header_fixture_probe import evaluate, headers_for, probe
+from slbench.interface_acceptance import observe_request_shapes
 from slbench.interface_profile import HEADER_SCENARIOS, representative
 from slbench.interface_full_profile import descriptive_mapping, frozen_matrix, key_of
 from slbench.tool_fixture_provision import SPECS
 
 
 class InterfaceContractTest(unittest.TestCase):
+    def test_text_rejection_current_policy_accepts_only_400_and_public_code(self):
+        case = {'protocol': 'chat', 'version': None, 'scenario': 'reject'}
+        for side in ('direct', 'gateway'):
+            case[side] = {'nonce': side, 'sent': headers_for(side, 'reject', None), 'http': 400, 'sseData': False,
+                          'headers': {'content-type': 'application/json'}, 'error': {'code': 'provider_invalid_request'}}
+        def contract(current):
+            return {a['path']: a['status'] for a in evaluate(case, {}, text_rejection_is_bad_request=current)['assertions']}
+        self.assertEqual('fail', contract(False)['gateway/response/http'])
+        self.assertEqual('pass', contract(True)['gateway/response/http'])
+        self.assertEqual('pass', contract(True)['gateway/response/error/code'])
+        case['gateway']['error']['code'] = 'model_unavailable'
+        self.assertEqual('fail', contract(True)['gateway/response/error/code'])
+
+    def test_gateway_observation_requires_actual_omission_and_boolean_false(self):
+        raw = {'entry': 'gateway', 'http': 200, 'contentType': 'application/json', 'expected': {'stream': '[absent]'}}
+        def evaluate_shape(check):
+            result = {'status': 'fail', 'checks': [check], 'observations': []}
+            observe_request_shapes(raw, result)
+            return result
+        change = {'path': 'mock/1/stream', 'expected': '[absent]', 'actual': False}
+        result = evaluate_shape(change)
+        self.assertEqual('observed', result['status'])
+        self.assertEqual('omitted_stream_defaults_to_non_stream', result['observations'][0]['rule'])
+        for actual in (0, 'false', True, None):
+            self.assertEqual('fail', evaluate_shape({**change, 'actual': actual})['status'])
+        self.assertEqual('fail', evaluate_shape({**change, 'path': 'mock/1/nested.stream'})['status'])
+
+    def test_nonstandard_null_observation_does_not_mask_response_differences(self):
+        raw = {'legacy': True, 'entry': 'gateway', 'http': 200, 'protocol': 'chat', 'sent': {'parallel_tool_calls': None},
+               'headers': {'content-type': 'application/json'}}
+        omission = {'path': '/parallel_tool_calls', 'expected': None, 'actual': '[absent]'}
+        terminal = {'path': 'response', 'expected': 'response.incomplete', 'actual': 'error'}
+        item = {'status': 'fail', 'checks': [omission, terminal], 'observations': []}
+        observe_request_shapes(raw, item)
+        self.assertEqual('fail', item['status'])
+        self.assertEqual([terminal], item['checks'])
+        self.assertEqual('nonstandard_nullable_input_omitted', item['observations'][0]['rule'])
+        for update in ({'entry': 'direct'}, {'protocol': 'responses'}, {'sent': {'parallel_tool_calls': False}}):
+            item = {'status': 'fail', 'checks': [omission], 'observations': []}
+            observe_request_shapes({**raw, **update}, item)
+            self.assertEqual('fail', item['status'])
+            self.assertEqual([], item['observations'])
+        control = {'direct': {'status': 'pass'}, 'gateway': {'status': 'observed'}}
+        self.assertEqual('observed', aggregate('body', 'chat', None, 'one', control)['status'])
+        control['direct']['status'] = 'fail'
+        self.assertEqual('unverified', aggregate('body', 'chat', None, 'one', control)['status'])
+
     def test_full_profile_maps_every_old_record_without_sending_store(self):
         cases, mapping = frozen_matrix()
         combined = [*mapping, *descriptive_mapping()]
