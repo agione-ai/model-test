@@ -60,3 +60,22 @@ docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
 - 对每种协议，两组都跑冷请求、原样重复、换前缀、换键；逐项对比 Mock 入口的缓存键与前缀摘要。缺键是 `key_missing_at_upstream`，不是“上游不接受”或成功的阴性对照。值不可观测、值被改写和明确拒绝分别记录；只看 HTTP 不判定透传。
 - 声明组另有一条**合成上游拒绝**用例：Mock 先确认该键与前缀到达，再单独拒绝该缓存键，作为“何时进入协议配置适配”的证据判定对照，不代表真实厂商拒绝，也不触发配置写入。`configured_reference_pass` 不覆盖默认组的失败。
 - 本节替代旧 A/B 报告对“未声明组 502 符合预期”的判定；旧记录仍保留当时实测 HTTP 与收包事实，不覆盖原证据。真实缓存命中仍须另行验证。
+
+## 双向 Header 契约与场景 3 全量回归
+
+在 Model Tester 部署主机上运行，复用已发布的 `gw-tool-contract` 私有 Mock 路由与现有缓存声明组。`MOCK_ORIGIN` 须使用**模型当前发布修订回读到的 origin**，不一定等于 `.local` 中静态压测的 Mock 入口。预先加载专用 Mock 上游密钥和 AGIOne 测试身份配置；不要把密钥写进命令行或报告。
+
+```bash
+# 单独跑 Header 契约：三协议、Messages 两版本；直连/经网关各 20 次。
+python3 scripts/static-latency/run_header_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
+  --run --report reports/tool-contract/headers-unique.json
+
+# 跑全量场景 3。末尾参数必须是不存在的新目录；不自动创建或改写 AGIOne 路由。
+bash scripts/static-latency/run_protocol_contract_full.sh --run http://PRIVATE_IP:APP_PORT \
+  MODEL_TESTER_CONTAINER reports/tool-contract/regression-unique
+```
+
+- 请求方向：`Content-Type` 按媒体类型判断，`Accept`、Messages 的 `anthropic-version` / `anthropic-beta` 和合成自定义头按值核对；平台保留头应剥离。Mock 只记录收到预配置上游凭据与否、是否附带其他凭据的布尔值。任意头值和认证值不会被回显。
+- 响应方向：覆盖 JSON/SSE 正例、握手前拒绝、429 和 503；检查媒体类型、网关生成的请求 ID、流式防缓存、`Retry-After` 与 `x-should-retry`。非 SSE 的 `Cache-Control` 和按协议选取的上游限流额度头仅观测，未冻结为客户访问契约。请求 ID 验证网关生成与可关联性，不等同于对照内部调用记录。
+- 全量阶段使用版本化的合成参数和 SSE 请求模板，重新生成 nonce 并从当轮调用验证后回填。错误映射与透传独立判定；非 Chat 上追加的 `[DONE]` 单列观测，不当成带序号的 Responses 事件。历史用例的旧结果不会进入报告。
+- `report.html` / `report.json` 按用例展示判定及关联请求 ID、nonce、异常字段和证据。退出非零包括未通过、阻塞或证据不足，报告仍会生成。真实模型专项不属于这轮隔离 Mock 回归；T079 暂挂，`store` 不参与比较，`null` 保留独立观察，不调整网关策略。

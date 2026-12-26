@@ -38,6 +38,11 @@ public class MockCompletionPlanner {
         return plan(config, requestBody, fixture.sample(), fixture.text(), null);
     }
 
+    MockCompletionPlan planHeaderFixture(ModelMockerConfig config, JSONObject requestBody, String marker) {
+        return plan(config, requestBody, new MockerSample("header-contract", config.protocol().name(),
+                List.of(marker), List.of()), marker, null);
+    }
+
     MockCompletionPlan planFeature(ModelMockerConfig config, JSONObject requestBody, FeatureFixture.Decision feature) {
         return plan(config, requestBody, new MockerSample("feature-contract", config.protocol().name(),
                 List.of(feature.text()), List.of()), feature.text(), feature.usage());

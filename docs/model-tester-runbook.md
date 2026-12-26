@@ -64,7 +64,7 @@ docker-compose --env-file .local --profile qa run --rm qa apply
 
 ### 2.2 内置 Mock 清单（Flyway）
 
-具体调用路径和请求示例见 [Model Mocker 协议说明](../readme.md#model-mocker-接入说明)。
+具体调用路径和请求示例见 [Model Mocker 协议说明](model-mocker.md)。
 
 | Mock 编号 | 返回 `model` | 协议 |
 |---|---|---|

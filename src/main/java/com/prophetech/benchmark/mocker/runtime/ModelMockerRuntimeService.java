@@ -3,6 +3,7 @@ package com.prophetech.benchmark.mocker.runtime;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
+import com.prophetech.benchmark.mocker.fixture.HeaderFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureEvidence;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
@@ -120,6 +121,10 @@ public class ModelMockerRuntimeService {
             return json(HttpStatus.BAD_REQUEST, renderer.error(chinese ? "夹具请求必须是限长的 JSON 对象。"
                     : "The fixture requires a JSON object within the size limit."));
         }
+        var header = HeaderFixture.parse(config.protocol(), body);
+        if (header != null) {
+            return renderHeaderFixture(config, body, request, renderer, header, chinese, receivedNanos);
+        }
         var feature = featureFixture.evaluate(config.protocol(), body);
         if (feature != null) {
             return renderFeature(config, body, request, renderer, feature, chinese, receivedNanos);
@@ -144,6 +149,31 @@ public class ModelMockerRuntimeService {
             return json(HttpStatus.BAD_REQUEST, error);
         }
         return render(config, request, renderer, planner.planFixture(config, body, decision), receivedNanos);
+    }
+
+    private ResponseEntity<StreamingResponseBody> renderHeaderFixture(ModelMockerConfig config, JSONObject body,
+            HttpServletRequest request, MockProtocolRenderer renderer, HeaderFixture fixture,
+            boolean chinese, long receivedNanos) {
+        fixture.record(config.code(), request, config.accessKeys());
+        var headers = fixture.responseHeaders(config.protocol());
+        if (fixture.status().isError()) {
+            var error = renderer.error(chinese ? "合成请求头验证错误。" : "Synthetic header contract error.");
+            var detail = error.getJSONObject("error");
+            detail.put("type", fixture.errorType());
+            if (config.protocol() != MockerProtocol.ANTHROPIC_MESSAGES) {
+                detail.put("code", switch (fixture.scenario()) {
+                    case "reject" -> "invalid_value";
+                    case "limited" -> "rate_limit_exceeded";
+                    default -> "service_unavailable";
+                });
+                if ("reject".equals(fixture.scenario())) detail.put("param", "model");
+            }
+            return jsonBytes(fixture.status(), JSON.toJSONBytes(error), headers);
+        }
+        var plan = planner.planHeaderFixture(config, body, "header-ok:" + fixture.nonce());
+        var rendered = render(config, request, renderer, plan, receivedNanos);
+        return ResponseEntity.status(rendered.getStatusCode()).headers(rendered.getHeaders())
+                .headers(headers).body(rendered.getBody());
     }
 
     private ResponseEntity<StreamingResponseBody> renderFeature(ModelMockerConfig config, JSONObject body,
