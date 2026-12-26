@@ -37,4 +37,19 @@ class ExpandedFixtureTest {
         var duplicate = ExpandedFixture.parse(MockerProtocol.OPENAI_RESPONSES, JSONObject.of("input", JSONArray.of(alpha, alpha, marker)));
         assertEquals("input", duplicate.errorParam());
     }
+
+    @Test
+    void chatToolEvidenceDistinguishesNullAndMissingContentWithoutRecordingText() {
+        var assistant = JSONObject.of("role", "assistant", "content", null);
+        var mark = JSONObject.of("role", "user", "content", "feature-fixture:expand-multi-result:" + NONCE);
+        var body = JSONObject.of("messages", JSONArray.of(assistant, mark));
+        assertEquals("null", ExpandedFixture.parse(MockerProtocol.OPENAI_CHAT_COMPLETIONS, body)
+                .observed().get("assistantContentShape"));
+        assistant.remove("content");
+        assertEquals("absent", ExpandedFixture.parse(MockerProtocol.OPENAI_CHAT_COMPLETIONS, body)
+                .observed().get("assistantContentShape"));
+        assistant.put("content", "not for evidence");
+        assertEquals("other", ExpandedFixture.parse(MockerProtocol.OPENAI_CHAT_COMPLETIONS, body)
+                .observed().get("assistantContentShape"));
+    }
 }

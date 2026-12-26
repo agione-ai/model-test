@@ -2,6 +2,7 @@ package com.prophetech.benchmark.mocker.fixture;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.model.MockerProtocol;
 import com.prophetech.benchmark.mocker.runtime.ToolCallSpec;
 
 import java.util.HashSet;
@@ -51,6 +52,15 @@ final class ExpandedToolFixture {
             String id = o.getString(idField);
             return seen.add(id) && calls.stream().anyMatch(c -> c.id().equals(id) && c.name().equals(o.get(outputField)));
         }) && seen.size() == calls.size();
-        return ExpandedFixture.finish(req, valid ? null : path, JSONObject.of("matched", valid, "resultCount", submitted.size()), null, List.of());
+        var observed = JSONObject.of("matched", valid, "resultCount", submitted.size());
+        if (req.protocol() == MockerProtocol.OPENAI_CHAT_COMPLETIONS) {
+            // 区分 assistant.content 的显式 null、空字符串和缺失，不记录真实内容。
+            var assistant = req.messages().stream().map(FeatureFixtureRequest::object)
+                    .filter(o -> "assistant".equals(o.getString("role"))).findFirst().orElseGet(JSONObject::new);
+            Object content = assistant.get("content");
+            observed.put("assistantContentShape", !assistant.containsKey("content") ? "absent"
+                    : content == null ? "null" : "".equals(content) ? "empty" : "other");
+        }
+        return ExpandedFixture.finish(req, valid ? null : path, observed, null, List.of());
     }
 }

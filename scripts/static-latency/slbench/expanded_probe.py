@@ -48,7 +48,8 @@ def call(client, slug, version, case, nonce, entry, origin, key):
         headers['anthropic-version'] = version
     req = Request(url, data=json.dumps(case.body).encode(), headers=headers, method='POST')
     row = {'case': case.name, 'scenario': case.scenario, 'nonce': nonce, 'entry': entry, 'protocol': slug,
-           'version': version, 'expected': case.expected, 'expectedErrorPath': case.error}
+           'version': version, 'expected': case.expected, 'expectedErrorPath': case.error,
+           'expectedContentType': 'text/event-stream' if case.body.get('stream') and not case.error else 'application/json'}
     if case.error:
         row['expectedHttp'] = case.error_http
         row['expectPublicPath'] = case.public_path
@@ -64,6 +65,9 @@ def call(client, slug, version, case, nonce, entry, origin, key):
             data = response.read(262145)
         if len(data) > 262144:
             return {**row, 'transportError': 'response_size_limit'}, {}
+        if row.get('contentType') == 'text/event-stream':
+            # 仅记录安全且固定的结束哨兵，便于对照原生终态后是否有额外包装。
+            row['doneSentinel'] = any(line.strip() == b'data: [DONE]' for line in data.splitlines())
     except (URLError, OSError, HTTPException) as exc:
         return {**row, 'transportError': type(exc).__name__}, {}
     payload = {}
@@ -89,7 +93,10 @@ def call(client, slug, version, case, nonce, entry, origin, key):
             if stream and not checked:
                 # 仅给失败流保留受控终态名称；不把事件正文带入证据。
                 kinds = {'error', 'platform_error', 'response.completed', 'response.incomplete', 'response.failed', 'message_stop', '[DONE]'}
-                row['wireTerminals'] = [x.get('type') for x in events(data) if x.get('type') in kinds][-4:]
+                terminal = [x for x in events(data) if x.get('type') in kinds][-4:]
+                row['wireTerminals'] = [x.get('type') for x in terminal]
+                row['wireErrorCodes'] = [x['code'] for x in terminal if x.get('code') in
+                                         ('output_token_limit_reached', 'model_unavailable', 'provider_usage_invalid')]
             return row, replay
         elif case.body.get('stream'):
             if case.scenario == 'expand-multi':
@@ -165,9 +172,10 @@ def probe(client, origin, key, targets):
                 yield from probe_tools(client, slug, version, entry, origin, key, model)
 
 
-def probe_tools(client, slug, version, entry, origin, key, model):
-    for mode in ('json', 'sse'):
-        for order in ('reversed', 'duplicate', 'partial'):
+def probe_tools(client, slug, version, entry, origin, key, model, *, matrix=None, compare_chat_null=False):
+    matrix = matrix if matrix is not None else {mode: ('reversed', 'duplicate', 'partial') for mode in ('json', 'sse')}
+    for mode, orders in matrix.items():
+        for order in orders:
             nonce = uuid4().hex
             first = tool_request(slug, model, marker('expand-multi', nonce))
             first['stream'] = mode == 'sse'
@@ -179,8 +187,12 @@ def probe_tools(client, slug, version, entry, origin, key, model):
                 yield {'case': label, 'scenario': 'expand-multi-result', 'protocol': slug, 'version': version,
                        'entry': entry, 'nonce': nonce, 'blocked': 'first_round_missing_two_valid_calls'}
                 continue
-            body = tool_continuation(slug, model, marker('expand-multi-result', nonce), first, calls, order)
+            body = tool_continuation(slug, model, marker('expand-multi-result', nonce), first, calls, order,
+                                     chat_content=None if compare_chat_null else '')
             body['stream'] = mode == 'sse'
             error = None if order == 'reversed' else 'input' if slug == 'responses' else 'messages'
-            followup = Case(label, 'expand-multi-result', body, {'matched': not error, 'resultCount': 1 if order == 'partial' else 2}, error)
+            expected = {'matched': not error, 'resultCount': 1 if order == 'partial' else 2}
+            if compare_chat_null and slug == 'chat':
+                expected['assistantContentShape'] = 'null'
+            followup = Case(label, 'expand-multi-result', body, expected, error)
             yield call(client, slug, version, followup, nonce, entry, origin, key)[0]

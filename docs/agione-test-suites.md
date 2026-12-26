@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 1. 聚合模型测试 | 请求是否按照指定策略命中正确的子模型？故障发生后是否按预期转移或恢复？ | `91001`–`91005`，独立聚合测试命名空间 | 有初始化、完整五策略执行和自动 Excel/JSON 报告，可串联。 |
 | 2. AGIOne 网关平台耗时压测 | 同样的 Mock 请求走网关后，首包、总耗时和流式帧间隔增加多少？并发上升后尾延迟和吞吐如何变化？ | `92xxx`，默认命名空间 `gw-static` | 有初始化、直连/网关压测、三方观测对账和自动 HTML/Excel/JSON 报告，可串联。 |
-| 3. AGIOne 网关平台参数兼容性测试 | 客户端请求到达上游时哪些字段保留、改写或缺失？成功与失败是否符合协议？ | `93001`–`93003`，命名空间 `gw-tool-contract`；缓存声明组单独保留 | 有基础路由初始化、双向 Header、参数、JSON/SSE 工具、四类功能、缓存对照和全量 HTML 汇总。 |
+| 3. AGIOne 网关平台参数兼容性测试 | 客户端请求到达上游时哪些字段保留、改写或缺失？成功与失败是否符合协议？ | `93001`–`93003`，命名空间 `gw-tool-contract` | 同协议直连/网关核心用例与可选能力对照，生成 HTML 与逐项证据。 |
 
 ## 1. 聚合模型测试
 
@@ -42,24 +42,11 @@ python3 scripts/static-latency/run_static_latency_test.py \
 
 ## 3. AGIOne 网关平台参数兼容性测试
 
-- **覆盖**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages。验证已纳入用例的请求/响应 Header、参数值、缺失与显式 `null`、JSON/SSE 工具调用及结果回填、错误映射、结构化输出、图片输入、状态续接和缓存。全量入口只执行隔离 Mock；真实模型专项须独立跑。
-- **判定**：分别记录客户端请求、Mock/上游实际入参、对客响应及行为断言。`prompt_cache_key` 的口径是**默认透传**：确认上游收到原值并明确拒绝后才考虑协议配置；上游没收到键属于透传失败。Mock 的缓存、状态和输出行为不能当成真实供应商能力。按请求 ID 关联；缺少 ID 时注明 nonce 或报告位置，缺证据标记为未验证。
-- **入口**：[场景 3 全量回归](../scripts/static-latency/run_protocol_contract_full.sh) · [Header 专项](../scripts/static-latency/run_header_contract.py) · [初始化与 JSON 工具测试](../scripts/static-latency/run_tool_contract.py) · [四类功能与缓存策略测试](../scripts/static-latency/run_feature_contract.py) · [运行手册](protocol-compatibility/tool-contract-runbook.md)。
+- **验收主线**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages；对照同一 Mock 的直连与网关请求体、响应体和双向 Header，覆盖 JSON/SSE、错误定位与截断终态。
+- **按使用选测**：工具调用与回填、思考模式、结构化输出、内联 PNG。未选择的能力，以及发布审核、缓存专项、真实权限、后台资源、聚合和跨协议转换，不计入本次接口验收。
+- **入口**：[一键接口对照](../scripts/static-latency/run_interface_contract.sh) · [运行手册](protocol-compatibility/interface-contract-runbook.md) · [历史专项](protocol-compatibility/tool-contract-runbook.md)。
 
-```bash
-# 获准后创建或复用三个基础隔离直连并提交审核；不自动审核。
-python3 scripts/static-latency/run_tool_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT --apply
-
-# 路由生效后，分别执行所需套件；报告路径必须是新文件。
-python3 scripts/static-latency/run_tool_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
-  --run --report reports/tool-contract/tools-unique.json
-python3 scripts/static-latency/run_feature_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
-  --run --report reports/tool-contract/features-unique.json
-python3 scripts/static-latency/run_feature_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
-  --cache-policy-only --run --report reports/tool-contract/cache-policy-unique.json
-```
-
-**产物和限制**：`reports/tool-contract/` 下生成请求结果 JSON；用 [工具对账](../scripts/static-latency/compare_tool_contract_evidence.py) 和 [功能对账](../scripts/static-latency/compare_feature_contract_evidence.py) 关联脱敏日志。初始化只负责三个基础路由，**缓存 A/B 的两条声明组路由须事先发布**。使用全量入口时，另生成 `report.html` 和 `report.json`，按请求 ID 或 nonce 回查异常。真实路由须另行核对权限、协议、能力、预算与缓存前缀长度。
+**产物**：`reports/tool-contract/<run-id>/report.html` 和 `report.json`。按直连与网关逐用例配对，保留请求 ID 或 nonce；Mock 结果不代替真实模型认证。
 
 ## 使用时的通用边界
 

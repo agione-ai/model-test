@@ -16,7 +16,8 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
                               List<ToolCallSpec> tools, JSONObject observed) {
     private static final Set<String> SAFE = Set.of("scene3-stop", "bad-type", "message.output_text.logprobs");
     private static final List<String> FIELDS = List.of("top_p", "top_k", "stop", "stop_sequences", "logprobs", "top_logprobs",
-            "stream", "temperature", "max_tokens", "max_completion_tokens", "max_output_tokens", "expand_gate", "expand_value");
+            "stream", "temperature", "parallel_tool_calls", "max_tokens", "max_completion_tokens", "max_output_tokens",
+            "expand_gate", "expand_value");
 
     public static ExpandedFixture parse(MockerProtocol protocol, JSONObject body) {
         var request = FeatureFixtureRequest.parse(protocol, body);
@@ -29,6 +30,11 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
                         JSONObject.of("matched", conflict), null, List.of());
             }
             case "expand-schema", "expand-image-url", "expand-file", "expand-audio" -> ExpandedFixtureContent.evaluate(request);
+            case "expand-inline-png" -> {
+                var observed = new JSONObject();
+                String error = FeatureFixturePayloads.imageError(request, observed);
+                yield finish(request, error, observed, null, List.of());
+            }
             case "expand-schema-path", "expand-schema-unknown" -> {
                 var format = object(object(body.get("output_config")).get("format"));
                 boolean parent = "expand-schema-path".equals(request.scenario());

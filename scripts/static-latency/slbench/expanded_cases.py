@@ -92,12 +92,13 @@ def tool_request(slug, model, marker):
     return body
 
 
-def tool_continuation(slug, model, marker, initial, calls, ordering):
+def tool_continuation(slug, model, marker, initial, calls, ordering, *, chat_content=''):
     chosen = list(reversed(calls)) if ordering == 'reversed' else [calls[0]] * 2 if ordering == 'duplicate' else [calls[0]]
     body = body_for(slug, model, marker)
     if slug == 'chat':
         results = [{'role': 'tool', 'tool_call_id': c['id'], 'content': c['function']['name']} for c in chosen]
-        body['messages'] = [initial['messages'][0], {'role': 'assistant', 'content': '', 'tool_calls': calls}, *results, user(marker)]
+        body['messages'] = [initial['messages'][0], {'role': 'assistant', 'content': chat_content, 'tool_calls': calls},
+                            *results, user(marker)]
     elif slug == 'responses':
         results = [{'type': 'function_call_output', 'call_id': c['call_id'], 'output': c['name']} for c in chosen]
         body['input'] = [user(initial['input']), *calls, *results, user(marker)]

@@ -96,13 +96,16 @@ def invoke(url, headers, body, secrets):
         return {'transportError': type(exc).__name__, 'headers': {}}
 
 
-def probe(client, targets, direct_base, upstream_key):
+def probe(client, targets, direct_base, upstream_key, *, scenarios=None):
     if upstream_key == client.model_key:
         raise ValueError('Caller and Mock upstream credentials must be distinct.')
+    selected = tuple(SCENARIOS if scenarios is None else scenarios)
+    if not selected or any(s not in SCENARIOS for s in selected) or len(set(selected)) != len(selected):
+        raise ValueError('Expected a nonempty, unique list of known header scenarios.')
     results = []
     for slug, spec in SPECS.items():
         for version in (('2023-06-01', '2026-10-21') if slug == 'messages' else (None,)):
-            for scenario in SCENARIOS:
+            for scenario in selected:
                 case = {'protocol': slug, 'version': version, 'scenario': scenario}
                 for entry in ('direct', 'gateway'):
                     nonce = uuid4().hex

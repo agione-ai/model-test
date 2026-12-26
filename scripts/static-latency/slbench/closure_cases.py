@@ -67,16 +67,17 @@ def reasoning_cases(slug, version):
     return path, good, expected, bad, off
 
 
-def reasoning_probe(client, origin, key, slug, enabled, model, entry='gateway'):
+def reasoning_probe(client, origin, key, slug, enabled, model, entry='gateway', *, compact=False):
     for version in versions(slug):
         path, good, expected, bad, off = reasoning_cases(slug, version)
         absent = {k: '[absent]' for k in expected}
         variants = [('enabled_or_disabled_explicit', 'expand-reason', good, expected if enabled else off, None)]
         if enabled:
             variants.extend([('omitted', 'expand-reason', {}, absent, None),
-                             ('invalid_effort', 'expand-reason', bad, {path: 'bad-effort'}, path),
-                             ('synthetic_upstream_reject', 'expand-reason-unsupported', good, expected, path)])
-            if (slug, version) != ('messages', '2026-10-21'):
+                             ('invalid_effort', 'expand-reason', bad, {path: 'bad-effort'}, path)])
+            if not compact:
+                variants.append(('synthetic_upstream_reject', 'expand-reason-unsupported', good, expected, path))
+            if not compact and (slug, version) != ('messages', '2026-10-21'):
                 variants.append(('sampling_combo', 'expand-reason', {**good, 'top_p': 0.4}, {**expected, 'top_p': 0.4}, None))
             if slug == 'messages' and version == '2023-06-01':
                 variants.append(('invalid_budget', 'expand-reason', {'thinking': {'type': 'enabled', 'budget_tokens': 0}},
@@ -110,7 +111,7 @@ def reasoning_probe(client, origin, key, slug, enabled, model, entry='gateway'):
             label = 'sse' if stream else 'json'
             first, replay = call(client, slug, version, Case(label + '_reasoning_response', purpose, body, expected_wire), nonce, entry, origin, key)
             yield {**first, 'suite': 'reasoning-wire', 'capabilityEnabled': enabled}
-            if slug == 'chat':
+            if slug == 'chat' or compact and not stream:
                 continue
             if not first.get('clientCheck'):
                 yield {'case': label + '_opaque_round_trip', 'suite': 'reasoning-wire', 'status': 'blocked',
