@@ -4,7 +4,7 @@ from uuid import uuid4
 from .closure_cases import reasoning_probe, versions
 from .expanded_cases import Case, content_cases
 from .expanded_probe import call, marker, probe_tools
-from .feature_fixture_probe import apply_schema, body_for, digest, image_content, png
+from .feature_fixture_probe import apply_schema, body_for, digest, image_content, png, user
 from .tool_fixture_provision import SPECS
 
 CAPABILITIES = ('tools', 'reasoning', 'structured', 'png')
@@ -86,3 +86,52 @@ def reasoning_comparison(client, origin, key, targets):
             continue
         for side, model in (('direct', SPECS[slug].model), ('gateway', row['model'])):
             yield from reasoning_probe(client, origin, key, slug, True, model, entry=side, compact=True)
+
+
+def full_content(client, origin, key, targets):
+    for slug, spec in SPECS.items():
+        for version in versions(slug):
+            for side in ('direct', 'gateway'):
+                model = spec.model if side == 'direct' else targets[slug]['model']
+                def run(suite, nonce, case):
+                    result, _ = call(client, slug, version, case, nonce, side, origin, key)
+                    return {**result, 'suite': suite}
+                paths = {'chat': ('response_format.json_schema.schema', 'messages[0].content[1].image_url.url'),
+                         'responses': ('text.format.schema', 'input[0].content[1].image_url'),
+                         'messages': ('output_config.format.schema', 'messages[0].content[1].source')}
+                schema_path, png_path = paths[slug]
+                for invalid in (False, True):
+                    nonce = uuid4().hex
+                    purpose = 'expand-basic-schema'
+                    body = body_for(slug, model, marker(purpose, nonce))
+                    apply_schema(slug, body, invalid)
+                    case = Case('legacy_schema_json_invalid' if invalid else 'legacy_schema_json',
+                                purpose, body, {'schemaMatched': not invalid}, schema_path if invalid else None)
+                    yield run('structured', nonce, case)
+                nonce = uuid4().hex
+                purpose = 'expand-inline-png'
+                body = body_for(slug, model, image_content(slug, marker(purpose, nonce), True))
+                yield run('png', nonce, Case('inline_png_wrong_mime', purpose, body,
+                                             {'imageSha256': '[absent]'}, png_path))
+                if slug != 'responses':
+                    yield from history_round_trip(run, slug, version, side, model)
+
+
+def history_round_trip(run, slug, version, side, model):
+    nonce = uuid4().hex
+    purpose = 'expand-history-start'
+    initial = body_for(slug, model, marker(purpose, nonce))
+    first = run('history', nonce, Case('history_initial', purpose, initial))
+    yield first
+    purpose = 'expand-history-replay'
+    if first.get('clientCheck'):
+        final = body_for(slug, model, marker(purpose, nonce))
+        final['messages'] = [initial['messages'][0], {'role': 'assistant', 'content': 'expanded-ok:' + nonce},
+                             user(marker(purpose, nonce))]
+        yield run('history', nonce, Case('history_replay', purpose, final, {'historyMatched': True}))
+    else:
+        yield {'suite': 'history', 'scenario': purpose, 'case': 'history_replay', 'protocol': slug, 'version': version,
+               'entry': side, 'status': 'blocked', 'reason': 'initial_history_response_not_verified'}
+    nonce = uuid4().hex
+    missing = body_for(slug, model, marker(purpose, nonce))
+    yield run('history', nonce, Case('history_missing', purpose, missing, {'historyMatched': False}, 'messages'))

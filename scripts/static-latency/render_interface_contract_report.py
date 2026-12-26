@@ -7,14 +7,16 @@ import json
 from pathlib import Path
 
 from render_expanded_contract_report import analyze
-from render_protocol_contract_report import evidence, read
+from render_protocol_contract_report import body_evidence, entry as report_entry, evidence, issue, parameter_path, read, rid
 from slbench.header_fixture_probe import evaluate, parse_evidence
 from slbench.interface_profile import CAPABILITIES
 
 LABELS = {'pass': '通过', 'fail': '接口差异', 'unverified': '未验证'}
 SUITES = {'headers': '双向 Header', 'body': '请求体与标准响应', 'terminal': 'Responses 截断终态',
           'tools': '工具调用与回填', 'structured': '结构化输出', 'png': '内联 PNG',
-          'reasoning-parameters': '思考参数', 'reasoning-wire': '思考响应及回填', 'reasoning-preflight': '思考路由回读'}
+          'reasoning-parameters': '思考参数', 'reasoning-wire': '思考响应及回填', 'reasoning-preflight': '思考路由回读',
+          'history': '客户端历史回放', 'json-tools': '历史 JSON 工具', 'sse': '历史 SSE', 'parameters': '历史参数边界'}
+GROUPS = ('headers', 'json-tools', 'parameters', 'sse', 'features')
 EXCLUDED = ('发布、草稿和审核流程', '默认值后台配置流程、平台额度策略', '缓存专项与 store、T079',
             '后台任务、会话资源管理、托管工具', '真实 Beta 权限与真实能力认证', '聚合和跨协议转换',
             '文件、音频、供应商媒体识别', '非代表性参数组合和并发压测')
@@ -39,13 +41,47 @@ def header_pairs(cases, lines):
         yield aggregate('headers', case['protocol'], case.get('version'), case['scenario'], by_side)
 
 
-def body_pairs(cases, logs):
+def legacy_result(raw, logs):
+    name, suite = raw['case'], raw['suite']
+    raw = {**raw, 'requestId': rid(raw.get('headers', {}))}
+    if raw.get('status') in ('blocked', 'unverified'):
+        return report_entry(suite, name, raw, 'unverified', [issue('execution', 'completed', raw.get('reason') or raw.get('transportError'))])
+    checks, notes = body_evidence(raw, logs.get(raw['nonce'], []))
+    uncovered = bool(notes)
+    expected_http = 400 if raw['negative'] else 200
+    if raw.get('http') != expected_http:
+        checks.append(issue('response/http', expected_http, raw.get('http')))
+    expected_type = 'text/event-stream' if not raw['negative'] and raw['sent'].get('stream') else 'application/json'
+    if raw.get('headers', {}).get('content-type') != expected_type:
+        checks.append(issue('response/content-type', expected_type, raw['headers'].get('content-type')))
+    if raw['negative']:
+        err = raw.get('error', {})
+        notes.append(issue('response/error', 'verified profile', err))
+        profile = raw.get('scenario')
+        if profile == 'parameter' and (raw['protocol'] != 'messages' or raw['entry'] == 'direct'):
+            path = parameter_path(raw['protocol'], raw['phase'])
+            if err.get('param') != path:
+                checks.append(issue('response/error/param', path, err.get('param')))
+        if raw['entry'] == 'direct' and raw['phase'] in ('wrongId', 'wrongResult') and profile == 'legacy' and err.get('code') != 'invalid_tool_result':
+            checks.append(issue('response/error/code', 'invalid_tool_result', err.get('code')))
+    elif raw.get('http') == 200:
+        for key, ok in (raw.get('checks') or {'toolPayload': False}).items():
+            if not ok:
+                checks.append(issue('response/' + key, True, ok))
+    if raw['phase'] == 'result' and raw.get('sent', {}).get('stream'):
+        notes.append(issue('request/roundTrip', 'live call ID when matched; otherwise historical synthetic replay', raw['correlatedPriorCall']))
+    # 缺少取证或脱敏时只记录现象，不认定成网关字段丢失。
+    state = 'unverified' if uncovered else 'fail' if checks else 'pass'
+    return report_entry(suite, name, raw, state, checks, notes)
+
+
+def body_pairs(cases, logs, tool_logs=None):
     pairs = defaultdict(dict)
     for raw in cases:
         suite = raw['suite']
         base = (suite, raw.get('protocol'), raw.get('version'), raw['case'])
         entry = raw.get('entry', 'gateway')
-        item = analyze(raw, logs)
+        item = legacy_result(raw, tool_logs or {}) if raw.get('legacy') else analyze(raw, logs)
         item['contentType'] = raw.get('contentType')
         if 'wireTerminals' in raw:
             item['wireTerminals'] = raw['wireTerminals']
@@ -59,6 +95,9 @@ def body_pairs(cases, logs):
             item['errorCode'] = raw['errorCode']
         if entry in pairs[base]:
             raise ValueError(f'Duplicate baseline or gateway result: {base!r}')
+        if raw.get('legacy'):
+            item['legacyReferences'] = raw['legacyReferences']
+            item['historicalScenarios'] = raw['historicalScenarios']
         pairs[base][entry] = item
     for (suite, slug, version, name), sides in pairs.items():
         yield aggregate(suite, slug, version, name, sides)
@@ -70,7 +109,24 @@ def aggregate(suite, slug, version, name, sides):
         verdict = 'unverified'
     else:
         verdict = g['status']
-    return {'suite': suite, 'protocol': slug, 'version': version, 'case': name, 'status': verdict, 'direct': d, 'gateway': g}
+    group = suite
+    if suite in ('body', 'reasoning-parameters'):
+        group = 'parameters'
+    elif suite == 'tools':
+        group = 'json-tools' if 'json_' in name else 'sse'
+    elif suite == 'terminal':
+        group = 'sse'
+    elif suite not in GROUPS:
+        group = 'features'
+    return {'suite': suite, 'group': group, 'protocol': slug, 'version': version, 'case': name, 'status': verdict,
+            'direct': d, 'gateway': g, 'legacyReferences': (g or d or {}).get('legacyReferences', [])}
+
+
+def missing_mappings(coverage, rows):
+    ids = {r['case'] for r in rows}
+    named = {(r['protocol'], r['version'], r['case']) for r in rows}
+    return [r for r in coverage if r['disposition'] != 'excluded'
+            and (r['targetCaseId'] not in ids if 'targetCaseId' in r else (r['protocol'], r['version'], r['targetCase']) not in named)]
 
 
 def write_report(path, report):
@@ -86,20 +142,31 @@ def write_report(path, report):
     def detail(row):
         if row is None:
             return '缺少记录'
-        keys = ('checks', 'observations', 'headers', 'error', 'errorCode', 'wireTerminals', 'wireErrorCodes')
+        keys = ('checks', 'observations', 'headers', 'error', 'errorCode', 'wireTerminals', 'wireErrorCodes',
+                'legacyReferences', 'historicalScenarios')
         return '<pre>' + enc({k: row[k] for k in keys if row.get(k)}) + '</pre>'
 
     with path.open('x', encoding='utf-8') as out:
         out.write('''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>场景 3 · 接口兼容性对照</title><style>body{font:15px system-ui;color:#192638;background:#f7f9fc;margin:2rem}table{border-collapse:collapse;background:white;width:100%}th,td{padding:.55rem;border:1px solid #dce4ee;vertical-align:top;text-align:left}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}.fail{color:#a42432}.pass{color:#156339}.unverified{color:#84500f}summary{cursor:pointer}</style></head><body><h1>场景 3 · AGIOne 接口兼容性对照</h1><p>同协议、同一隔离 Mock：每行比较直连与经网关。仅允许必要的凭据替换、请求 ID 重建、模型路由别名等预期变换；不比较合成 nonce 字面值。未使用能力和非接口事项不计失败。</p>''')
         out.write('<p><strong>' + enc(' · '.join(f'{LABELS[k]} {report["counts"].get(k, 0)}' for k in LABELS)) + '</strong></p>')
-        out.write(f'<p>选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。本轮仅为 Mock 上游，不证明生产模型或权限。</p>')
-        out.write('<div class="scroll"><table><thead><tr><th>协议 / 版本</th><th>用例</th><th>直连</th><th>网关</th><th>判定与证据</th></tr></thead><tbody>')
-        for r in report['cases']:
-            p = f'{r["protocol"] or "—"} {r["version"] or ""}'
-            suite = SUITES.get(r['suite'], r['suite'])
-            out.write(f'<tr><td>{enc(p)}</td><td>{enc(suite)} / {enc(r["case"])}</td><td>{request(r["direct"])}</td><td>{request(r["gateway"])}</td>'
-                      f'<td><strong class="{r["status"]}">{LABELS[r["status"]]}</strong><details><summary>对照证据</summary>直连{detail(r["direct"])}网关{detail(r["gateway"])}</details></td></tr>')
-        out.write('</tbody></table></div><h2>不在本轮范围</h2><p>' + enc('；'.join(report['excluded'])) + '</p></body></html>\n')
+        out.write(f'<p>执行档：{enc(report["profile"])}。选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。'
+                  '本轮仅为 Mock 上游，不证明生产模型或权限。</p>')
+        if report.get('coverage'):
+            out.write('<p><a href="coverage.json">旧版逐条覆盖映射</a>：' + enc(report['coverage']) + '。旧记录数和本轮配对数不能直接相加。</p>')
+        for family in GROUPS:
+            cases = [r for r in report['cases'] if r['group'] == family]
+            if not cases:
+                continue
+            count = Counter(r['status'] for r in cases)
+            out.write(f'<h2>{enc(family)}</h2><p>{enc(" · ".join(f"{LABELS[k]} {count[k]}" for k in LABELS))}</p>')
+            out.write('<div class="scroll"><table><thead><tr><th>协议 / 版本</th><th>用例</th><th>直连</th><th>网关</th><th>判定与证据</th></tr></thead><tbody>')
+            for r in cases:
+                p = f'{r["protocol"] or "—"} {r["version"] or ""}'
+                suite = SUITES.get(r['suite'], r['suite'])
+                out.write(f'<tr><td>{enc(p)}</td><td>{enc(suite)} / {enc(r["case"])}</td><td>{request(r["direct"])}</td><td>{request(r["gateway"])}</td>'
+                          f'<td><strong class="{r["status"]}">{LABELS[r["status"]]}</strong><details><summary>对照证据</summary>直连{detail(r["direct"])}网关{detail(r["gateway"])}</details></td></tr>')
+            out.write('</tbody></table></div>')
+        out.write('<h2>不在本轮范围</h2><p>' + enc('；'.join(report['excluded'])) + '</p></body></html>\n')
 
 
 def main():
@@ -115,11 +182,19 @@ def main():
     logs_path = root / 'mock-evidence.log'
     with logs_path.open(encoding='utf-8') as log:
         rows = list(header_pairs(header, log))
-    rows.extend(body_pairs(bodies, evidence(logs_path, 'EXPANDED')))
+    rows.extend(body_pairs(bodies, evidence(logs_path, 'EXPANDED'), evidence(logs_path, 'TOOL')))
     rows.sort(key=lambda r: (r['status'] == 'pass', r['suite'], r['protocol'] or '', r['version'] or '', r['case']))
     selected = session['capabilities']
-    report = {'startedAt': session['startedAt'], 'scope': session['scope'], 'targets': session['targets'], 'thinkingTargets': session['thinkingTargets'],
-              'selectedCapabilities': selected, 'excluded': [*EXCLUDED, *(f'未选择能力 {c}' for c in CAPABILITIES if c not in selected)],
+    profile = session.get('profile', 'core')
+    coverage = read(root / 'coverage.json')
+    missing = missing_mappings(coverage, rows)
+    if missing:
+        raise ValueError(f'Complete profile missing {len(missing)} historical coverage mappings.')
+    report = {'startedAt': session['startedAt'], 'scope': session['scope'], 'profile': profile,
+              'targets': session['targets'], 'thinkingTargets': session['thinkingTargets'],
+              'coverage': Counter(r['disposition'] for r in coverage),
+              'selectedCapabilities': selected, 'excluded': [*(r for r in EXCLUDED if profile != 'full' or r != '非代表性参数组合和并发压测'),
+                                                            *(f'未选择能力 {c}' for c in CAPABILITIES if c not in selected)],
               'counts': Counter(r['status'] for r in rows), 'cases': rows}
     with (root / 'report.json').open('x', encoding='utf-8') as out:
         json.dump(report, out, ensure_ascii=False, indent=2)

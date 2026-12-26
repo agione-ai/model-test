@@ -115,7 +115,9 @@ def call(client, slug, version, case, nonce, entry, origin, key):
                 calls = extract_calls(slug, payload, nonce)
                 row['clientCheck'] = row['http'] == 200 and len(calls) == 2
                 return row, calls
-            row['clientCheck'] = row['http'] == 200 and text_result(slug, payload) == 'expanded-ok:' + nonce
+            text = text_result(slug, payload)
+            row['clientCheck'] = row['http'] == 200 and (
+                json.loads(text) == {'nonce': nonce, 'ok': True} if case.scenario == 'expand-basic-schema' else text == 'expanded-ok:' + nonce)
     except (ValueError, KeyError, AttributeError, TypeError, IndexError):
         row['clientCheck'] = False
     return row, payload

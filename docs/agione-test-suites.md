@@ -44,7 +44,7 @@ python3 scripts/static-latency/run_static_latency_test.py \
 
 - **验收主线**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages；对照同一 Mock 的直连与网关请求体、响应体和双向 Header，覆盖 JSON/SSE、错误定位与截断终态。
 - **按使用选测**：工具调用与回填、思考模式、结构化输出、内联 PNG。未选择的能力，以及发布审核、缓存专项、真实权限、后台资源、聚合和跨协议转换，不计入本次接口验收。
-- **入口**：[一键接口对照](../scripts/static-latency/run_interface_contract.sh) · [运行手册](protocol-compatibility/interface-contract-runbook.md) · [历史专项](protocol-compatibility/tool-contract-runbook.md)。
+- **档位和入口**：[一键接口对照](../scripts/static-latency/run_interface_contract.sh)默认执行核心档；`--profile full` 补齐旧参数、错误和内容边界，在 HTML 中合并分栏显示，并生成逐条覆盖映射。详见[运行手册](protocol-compatibility/interface-contract-runbook.md)及[历史专项](protocol-compatibility/tool-contract-runbook.md)。
 
 **产物**：`reports/tool-contract/<run-id>/report.html` 和 `report.json`。按直连与网关逐用例配对，保留请求 ID 或 nonce；Mock 结果不代替真实模型认证。
 

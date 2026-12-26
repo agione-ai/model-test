@@ -12,6 +12,7 @@ from uuid import uuid4
 from slbench.config import BenchBlocked, load_env
 from slbench.gateway import AgioneClient, OPENER
 from slbench.header_fixture_probe import response_snapshot
+from slbench.tool_fixture_probe import TOOL, extract_call, text_result
 from slbench.tool_fixture_provision import SPECS, prepare_provisioner
 from slbench.tool_sse_contract import check_stream, events
 
@@ -47,7 +48,7 @@ def request_payload(row, reuse_nonce=None):
     return fresh, json.loads(body.replace(nonce, fresh))
 
 
-def run_case(client, models, origin, upstream, row, reuse_nonce=None):
+def run_case(client, models, origin, upstream, row, reuse_nonce=None, *, verify_success=False):
     slug, entry, phase = row['protocol'], row['entry'], row['phase']
     result = {k: row.get(k) for k in ('suite', 'protocol', 'version', 'scenario', 'phase', 'entry')}
     if row.get('excluded'):
@@ -86,14 +87,20 @@ def run_case(client, models, origin, upstream, row, reuse_nonce=None):
         if observed.get('content-type') == 'text/event-stream':
             frames = list(events(raw))
             result['eventTypes'] = [f.get('type') for f in frames]
-            if row['suite'] == 'sse' and phase in ('call', 'result'):
+            if (verify_success or row['suite'] == 'sse') and phase in ('call', 'result'):
                 result['checks'] = check_stream(slug, phase, nonce, frames)
         else:
             try:
-                err = json.loads(raw).get('error', {})
+                payload = json.loads(raw)
+                err = payload.get('error', {})
                 result['error'] = {k: err.get(k) for k in ('code', 'type', 'param') if isinstance(err, dict) and k in err}
+                if verify_success and response.code == 200:
+                    result['checks'] = {'toolPayload': (extract_call(slug, payload) == (f'call_fixture_{nonce}', TOOL, {'nonce': nonce}, True)
+                                                       if phase == 'call' else text_result(slug, payload) == 'fixture-ok:' + nonce)}
             except (ValueError, AttributeError):
                 result['error'] = {}
+            except (TypeError, KeyError, IndexError):
+                result['checks'] = {'toolPayload': False}
         return result
     except (OSError, URLError, HTTPException) as exc:
         return {**result, 'status': 'blocked', 'transportError': type(exc).__name__}

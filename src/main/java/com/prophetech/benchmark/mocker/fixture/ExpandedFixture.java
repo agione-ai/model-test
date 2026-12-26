@@ -35,6 +35,19 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
                 String error = FeatureFixturePayloads.imageError(request, observed);
                 yield finish(request, error, observed, null, List.of());
             }
+            case "expand-basic-schema" -> {
+                var observed = new JSONObject();
+                String error = FeatureFixturePayloads.schemaError(request, observed);
+                yield finish(request, error, observed, JSONObject.of("nonce", request.nonce(), "ok", true).toJSONString(), List.of());
+            }
+            case "expand-history-start" -> finish(request, null, new JSONObject(), null, List.of());
+            case "expand-history-replay" -> {
+                // 只验证客户端重发的固定合成历史，不使用服务端 store 或会话资源。
+                boolean matched = request.messages().size() == 3
+                        && request.messages().stream().map(FeatureFixtureRequest::object)
+                        .anyMatch(o -> "assistant".equals(o.get("role")) && ("expanded-ok:" + request.nonce()).equals(o.get("content")));
+                yield finish(request, matched ? null : "messages", JSONObject.of("historyMatched", matched), null, List.of());
+            }
             case "expand-schema-path", "expand-schema-unknown" -> {
                 var format = object(object(body.get("output_config")).get("format"));
                 boolean parent = "expand-schema-path".equals(request.scenario());
