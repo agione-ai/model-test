@@ -8,12 +8,13 @@ from pathlib import Path
 
 from compare_feature_contract_evidence import compare as compare_feature
 from compare_tool_contract_evidence import compare as compare_body
+from slbench.header_fixture_probe import CASE_COUNT
 from slbench.tool_fixture_provision import SPECS
 from run_tool_contract_replay import CHOICE_MODES
 
 
 NEGATIVE_PARAMETERS = {'tool_choice_auto', 'tool_choice_none', 'tool_choice_required', 'tool_choice_any', 'result_is_error_true'}
-EXPECTED_SIZES = {'headers': 20, 'json-tools': 16, 'parameters': 93, 'sse': 42, 'features': 43, 'cache': 18}
+EXPECTED_SIZES = {'headers': CASE_COUNT, 'json-tools': 16, 'parameters': 93, 'sse': 42, 'features': 43, 'cache': 18}
 LABELS = {'pass': '通过', 'fail': '异常', 'unverified': '未验证', 'blocked': '阻塞', 'excluded': '排除', 'observed': '仅观测'}
 
 
@@ -65,6 +66,7 @@ def summarize_headers(report):
         details = [a for a in case['assertions'] if a['status'] not in ('pass', 'observed')]
         observations = [a for a in case['assertions'] if a['status'] == 'observed']
         gw = case['gateway']
+        observations.append(issue('gateway/evidence', 'response snapshot', {'headers': gw.get('headers', {}), 'error': gw.get('error')}))
         observations.append(issue('direct/evidence', 'Mock reference', {'nonce': case['direct']['nonce'], 'http': case['direct'].get('http')}))
         yield entry('headers', case['scenario'], {**case, **gw}, state, details, observations)
 
@@ -190,7 +192,7 @@ def replace_choice_cases(records, directory):
     return [fresh[key(row)] if row['suite'] == 'parameters' and key(row) in fresh else row for row in records]
 
 
-def write_html(path, rows, choice_retest=False):
+def write_html(path, rows, choice_retest=False, headers_only=False):
     def enc(data):
         return escape(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False))
 
@@ -203,9 +205,13 @@ def write_html(path, rows, choice_retest=False):
 
     with path.open('x', encoding='utf-8') as out:
         out.write('''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>AGIOne 三协议兼容性回归</title><style>body{font:15px system-ui;margin:2rem;color:#192638;background:#f6f8fb}table{border-collapse:collapse;width:100%;background:white}td,th{padding:.5rem;border:1px solid #dbe3ed;text-align:left;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.fail,.blocked{color:#a41425}.pass{color:#176546}summary{cursor:pointer}.scroll{overflow-x:auto}</style>
-<h1>AGIOne 三协议兼容性回归</h1><p>隔离 Mock：Chat Completions、Responses、Messages（两个版本）。本轮不改变 AGIOne 参数策略，不重测真实模型、T079 或 store。Mock 缓存不代表供应商命中。仅观测不等于通过。</p>
-<p>下表按用例计数；同一请求可能存在多条异常。没有唯一关联证据时，不把字段判为被删除。SSE 中非 Chat 尾随 [DONE] 单列观测，分别断言协议终止事件与完整载荷。</p>''')
+<title>AGIOne 三协议兼容性回归</title><style>body{font:15px system-ui;margin:2rem;color:#192638;background:#f6f8fb}table{border-collapse:collapse;width:100%;background:white}td,th{padding:.5rem;border:1px solid #dbe3ed;text-align:left;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.fail,.blocked{color:#a41425}.pass{color:#176546}summary{cursor:pointer}.scroll{overflow-x:auto}</style>''')
+        if headers_only:
+            out.write('<h1>AGIOne 三协议 Header 专项回归</h1><p>用独立用例验证错误映射、公开参数及网关生成的重试提示；不修改网关策略。</p>')
+        else:
+            out.write('<h1>AGIOne 三协议兼容性回归</h1><p>本轮不改变 AGIOne 参数策略，不重测真实模型、T079 或 store。Mock 缓存不代表供应商命中。</p>'
+                      '<p>SSE 中非 Chat 尾随 [DONE] 单列观测。</p>')
+        out.write('<p>隔离 Mock：Chat Completions、Responses、Messages（两个版本）。下表按用例计数；仅观测不等于通过。</p>')
         if choice_retest:
             out.write('<p>增量复测：仅替换 tool_choice 的 24 条未验证记录，展示本次请求和上一版请求关联；Header 与其他套件沿用原始证据，未重新测试或修复。</p>')
         out.write('<ul>')
@@ -226,29 +232,36 @@ def main():
     parser.add_argument('directory', type=Path)
     parser.add_argument('--html', type=Path, required=True)
     parser.add_argument('--json', type=Path, required=True)
-    parser.add_argument('--parameter-retest', type=Path, help='包含 replay.jsonl 和 mock-evidence.log 的 24 条 tool_choice 复测目录。')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--parameter-retest', type=Path, help='包含 replay.jsonl 和 mock-evidence.log 的 24 条 tool_choice 复测目录。')
+    mode.add_argument('--headers-only', action='store_true')
     args = parser.parse_args()
     root = args.directory
     records = list(summarize_headers(read(root / 'headers-final-checked.json')))
-    tool = evidence(root / 'mock-evidence.log', 'TOOL')
-    records.extend(json_tool_rows(read(root / 'json-tools.json'), tool))
-    records.extend(replay_rows((r for r in read(root / 'replay.jsonl', lines=True) if r['suite'] == 'parameters'), tool))
-    records.extend(replay_rows(read(root / 'sse-final.jsonl', lines=True), evidence(root / 'final-mock-evidence.log', 'TOOL')))
-    feature = evidence(root / 'mock-evidence.log', 'FEATURE')
-    for suite in ('features', 'cache'):
-        records.extend(feature_rows(suite, read(root / f'{suite}.json'), feature))
-    if args.parameter_retest:
-        records = replace_choice_cases(records, args.parameter_retest)
-    for suite, expected in EXPECTED_SIZES.items():
+    sizes = {'headers': CASE_COUNT} if args.headers_only else EXPECTED_SIZES
+    if not args.headers_only:
+        tool = evidence(root / 'mock-evidence.log', 'TOOL')
+        records.extend(json_tool_rows(read(root / 'json-tools.json'), tool))
+        records.extend(replay_rows((r for r in read(root / 'replay.jsonl', lines=True) if r['suite'] == 'parameters'), tool))
+        records.extend(replay_rows(read(root / 'sse-final.jsonl', lines=True), evidence(root / 'final-mock-evidence.log', 'TOOL')))
+        feature = evidence(root / 'mock-evidence.log', 'FEATURE')
+        for suite in ('features', 'cache'):
+            records.extend(feature_rows(suite, read(root / f'{suite}.json'), feature))
+        if args.parameter_retest:
+            records = replace_choice_cases(records, args.parameter_retest)
+            # 增量 tool_choice 模式继续接受原版五类 Header 的历史快照，不误判为本轮覆盖不足。
+            sizes = {**sizes, 'headers': 20} if {r['case'] for r in records if r['suite'] == 'headers'} == {
+                'json', 'sse', 'reject', 'limited', 'fault'} else sizes
+        for name in ('T079', 'store', '真实模型专项'):
+            records.append(entry('scope', name, {}, 'excluded'))
+    for suite, expected in sizes.items():
         actual = sum(r['suite'] == suite for r in records)
         if actual != expected:
             records.append(entry(suite, 'coverage', {}, 'blocked', [issue('caseCount', expected, actual)]))
-    for name in ('T079', 'store', '真实模型专项'):
-        records.append(entry('scope', name, {}, 'excluded'))
     with args.json.open('x', encoding='utf-8') as out:
         json.dump(records, out, ensure_ascii=False, indent=2)
         out.write('\n')
-    write_html(args.html, records, choice_retest=bool(args.parameter_retest))
+    write_html(args.html, records, choice_retest=bool(args.parameter_retest), headers_only=args.headers_only)
     return int(any(r['status'] in ('fail', 'unverified', 'blocked') for r in records))
 
 

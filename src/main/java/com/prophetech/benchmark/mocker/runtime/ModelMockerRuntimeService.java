@@ -158,16 +158,7 @@ public class ModelMockerRuntimeService {
         var headers = fixture.responseHeaders(config.protocol());
         if (fixture.status().isError()) {
             var error = renderer.error(chinese ? "合成请求头验证错误。" : "Synthetic header contract error.");
-            var detail = error.getJSONObject("error");
-            detail.put("type", fixture.errorType());
-            if (config.protocol() != MockerProtocol.ANTHROPIC_MESSAGES) {
-                detail.put("code", switch (fixture.scenario()) {
-                    case "reject" -> "invalid_value";
-                    case "limited" -> "rate_limit_exceeded";
-                    default -> "service_unavailable";
-                });
-                if ("reject".equals(fixture.scenario())) detail.put("param", "model");
-            }
+            error.getJSONObject("error").putAll(fixture.errorDetails(config.protocol(), chinese));
             return jsonBytes(fixture.status(), JSON.toJSONBytes(error), headers);
         }
         var plan = planner.planHeaderFixture(config, body, "header-ok:" + fixture.nonce());

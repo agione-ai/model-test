@@ -34,6 +34,19 @@ class HeaderFixtureTest {
     }
 
     @Test
+    void parameterAndQuotaProfilesDoNotShareTheRejectOracle() {
+        var parameter = new HeaderFixture(NONCE, "parameter");
+        var quota = new HeaderFixture(NONCE, "quota");
+        assertEquals("temperature", parameter.errorDetails(MockerProtocol.OPENAI_RESPONSES, false).getString("param"));
+        var messages = parameter.errorDetails(MockerProtocol.ANTHROPIC_MESSAGES, false);
+        assertFalse(messages.containsKey("param"));
+        assertEquals("temperature must be in [0, 0.2].", messages.getString("message"));
+        assertEquals("SetLimitExceeded", quota.errorDetails(MockerProtocol.ANTHROPIC_MESSAGES, false).getString("code"));
+        assertEquals("30", quota.responseHeaders(MockerProtocol.ANTHROPIC_MESSAGES).getFirst("retry-after"));
+        assertNull(quota.responseHeaders(MockerProtocol.ANTHROPIC_MESSAGES).getFirst("x-should-retry"));
+    }
+
+    @Test
     void evidenceIncludesNeitherCallerCredentialNorUnrecognizedHeaderValue(CapturedOutput output) {
         var request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer upstream-not-for-logs");

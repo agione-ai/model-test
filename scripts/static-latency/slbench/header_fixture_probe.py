@@ -10,7 +10,8 @@ from uuid import uuid4
 from .gateway import OPENER
 from .tool_fixture_provision import SPECS
 
-SCENARIOS = {'json': 200, 'sse': 200, 'reject': 400, 'limited': 429, 'fault': 503}
+SCENARIOS = {'json': 200, 'sse': 200, 'reject': 400, 'parameter': 400, 'limited': 429, 'quota': 429, 'fault': 503}
+CASE_COUNT = len(SCENARIOS) * (len(SPECS) + 1)  # Messages 增测一个请求版本。
 EVIDENCE_MARK = 'HEADER_FIXTURE_EVIDENCE '
 CACHE_DIRECTIVE = r'(?:no-cache|no-store|must-revalidate|private|public|max-age=\d{1,9})'
 
@@ -28,6 +29,8 @@ def headers_for(nonce, scenario, version):
 def request_body(slug, model, scenario, nonce):
     prompt = f'header-fixture:{scenario}:{nonce}'
     body = {'model': model, 'stream': scenario != 'json'}
+    if scenario == 'parameter':
+        body['temperature'] = 0.4  # 用有效入参通过入口校验，由 Mock 模拟上游拒绝此字段。
     if slug == 'responses':
         return {**body, 'input': prompt, 'max_output_tokens': 128}
     limit = 'max_tokens' if slug == 'messages' else 'max_completion_tokens'
@@ -55,6 +58,24 @@ def response_snapshot(response, secrets):
     return values
 
 
+def error_snapshot(data):
+    try:
+        error = json.loads(data).get('error')
+    except (ValueError, AttributeError):
+        return {}
+    if not isinstance(error, dict):
+        return {}
+    code = error.get('code')
+    path = error.get('param')
+    message = error.get('message')
+    return {
+        'code': code if code in ('invalid_value', 'model_unavailable', 'provider_invalid_request', 'SetLimitExceeded',
+                                 'model_service_rate_limited', 'rate_limit_exceeded', 'service_unavailable') else None,
+        'param': path if path in ('model', 'temperature') else None,
+        'mentionsTemperature': isinstance(message, str) and re.search(r'\btemperature\b', message, re.I) is not None,
+    }
+
+
 def invoke(url, headers, body, secrets):
     request = Request(url, headers=headers, data=json.dumps(body).encode(), method='POST')
     try:
@@ -66,8 +87,11 @@ def invoke(url, headers, body, secrets):
             headers = response_snapshot(response, secrets)
             # 成功流读至终止，防止读到握手后主动断开并污染下一条调用。
             data = response.read(256 * 1024 + 1)
-            return {'http': response.code, 'headers': headers, 'sseData': b'\ndata:' in b'\n' + data,
-                    'truncated': len(data) > 256 * 1024}
+            out = {'http': response.code, 'headers': headers, 'sseData': b'\ndata:' in b'\n' + data,
+                   'truncated': len(data) > 256 * 1024}
+            if response.code >= 400 and headers.get('content-type') == 'application/json' and not out['truncated']:
+                out['error'] = error_snapshot(data)
+            return out
     except (URLError, OSError, HTTPException) as exc:
         return {'transportError': type(exc).__name__, 'headers': {}}
 
@@ -143,6 +167,17 @@ def evaluate(case, evidence):
             check(prefix, 'HTTP response', obs.get('transportError'), 'blocked')
             continue
         check(f'{prefix}/content-type', media, h.get('content-type'))
+        if scenario in ('reject', 'parameter', 'quota'):
+            check(f'{prefix}/no-sse-handshake', False, obs.get('sseData'))
+        err = obs.get('error', {})
+        if scenario == 'parameter':
+            if slug == 'messages':
+                check(f'{prefix}/error/mentionsTemperature', True, err.get('mentionsTemperature'))
+                check(f'{prefix}/error/param', None, err.get('param'))
+            else:
+                check(f'{prefix}/error/param', 'temperature', err.get('param'))
+            if entry == 'gateway':
+                check(f'{prefix}/error/code', 'provider_invalid_request', err.get('code'))
         if scenario == 'sse':
             check(f'{prefix}/sse-data', True, obs['sseData'] and not obs['truncated'])
             cache = h.get('cache-control', '')
@@ -154,17 +189,24 @@ def evaluate(case, evidence):
         if entry == 'direct':
             check(f'{prefix}/http', SCENARIOS[scenario], obs['http'])
             check(f'{prefix}/request-id', 'mock-' + nonce, rid)
-            check(f'{prefix}/retry-after', '30' if scenario == 'limited' else None, h.get('retry-after'))
-            check(f'{prefix}/x-should-retry', {'reject': 'false', 'limited': 'true', 'fault': 'true'}.get(scenario), h.get('x-should-retry'))
+            check(f'{prefix}/retry-after', '30' if scenario in ('limited', 'quota') else None, h.get('retry-after'))
+            check(f'{prefix}/x-should-retry', {'reject': 'false', 'parameter': 'false', 'limited': 'true',
+                                            'fault': 'true'}.get(scenario), h.get('x-should-retry'))
+            if scenario == 'quota':
+                check(f'{prefix}/error/code', 'SetLimitExceeded', err.get('code'))
             check(f'{prefix}/rate-limit', '77', lookup('x-ratelimit-limit-requests', 'anthropic-ratelimit-requests-limit'))
         else:
             if scenario != 'fault':
-                check(f'{prefix}/http', SCENARIOS[scenario], obs['http'])
+                check(f'{prefix}/http', 502 if scenario == 'reject' else SCENARIOS[scenario], obs['http'])
             else:
                 check(f'{prefix}/http-error', True, 500 <= obs['http'] < 600)
             check(f'{prefix}/gateway-request-id', True, bool(rid and rid != '[other]' and rid != 'mock-' + nonce))
             check(f'{prefix}/retry-after', '30' if scenario == 'limited' else None, h.get('retry-after'))
-            check(f'{prefix}/x-should-retry', 'false' if scenario == 'reject' else None, h.get('x-should-retry'))
+            check(f'{prefix}/x-should-retry', 'false' if scenario == 'quota' else None, h.get('x-should-retry'))
+            if scenario == 'reject':
+                check(f'{prefix}/error/code', 'model_unavailable', err.get('code'))
+            if scenario == 'quota':
+                check(f'{prefix}/error/code', 'model_service_rate_limited', err.get('code'))
             check(f'{prefix}/rate-limit', 'no frozen external contract', lookup('x-ratelimit-limit-requests', 'anthropic-ratelimit-requests-limit'), 'observed')
             if scenario != 'sse':
                 check(f'{prefix}/cache-control', 'no frozen non-SSE contract', h.get('cache-control'), 'observed')

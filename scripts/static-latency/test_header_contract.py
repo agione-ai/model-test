@@ -1,7 +1,7 @@
 import unittest
 import json
 
-from slbench.header_fixture_probe import evaluate, headers_for, parse_evidence
+from slbench.header_fixture_probe import error_snapshot, evaluate, headers_for, parse_evidence
 from slbench.tool_sse_contract import check_stream
 
 
@@ -33,6 +33,31 @@ class HeaderContractTest(unittest.TestCase):
         self.assertEqual(2, check['gateway/mockReceipts']['actual'])
         self.assertEqual('pass', check['gateway/mock/1/unexpectedCredentialPresent']['status'])
         self.assertEqual('fail', check['gateway/mock/2/unexpectedCredentialPresent']['status'])
+
+    def test_error_profiles_check_classification_and_retry_independently(self):
+        case = self.build_case()
+        for scenario, http, code, retry in (
+            ('reject', 502, 'model_unavailable', None),
+            ('parameter', 400, 'provider_invalid_request', None),
+            ('quota', 429, 'model_service_rate_limited', 'false'),
+        ):
+            with self.subTest(scenario=scenario):
+                case['scenario'] = scenario
+                gw = case['gateway']
+                gw['http'] = http
+                gw['sseData'] = False
+                gw['error'] = {'code': code, 'param': 'temperature'}
+                gw['headers']['content-type'] = 'application/json'
+                gw['headers'].pop('x-should-retry', None)
+                if retry:
+                    gw['headers']['x-should-retry'] = retry
+                rows = {x['path']: x for x in evaluate(case, {})['assertions']}
+                for field in ('http', 'x-should-retry', 'no-sse-handshake'):
+                    self.assertEqual('pass', rows[f'gateway/response/{field}']['status'])
+
+    def test_error_snapshot_records_known_fields_but_not_message(self):
+        snapshot = error_snapshot(b'{"error":{"code":"invalid_value","param":"temperature","message":"temperature: internal details"}}')
+        self.assertEqual({'code': 'invalid_value', 'param': 'temperature', 'mentionsTemperature': True}, snapshot)
 
     def test_responses_done_sentinel_does_not_invalidate_sequence(self):
         nonce = 'b'*32
