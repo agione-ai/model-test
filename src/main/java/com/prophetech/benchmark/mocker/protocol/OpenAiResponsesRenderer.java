@@ -33,12 +33,15 @@ public class OpenAiResponsesRenderer implements MockProtocolRenderer {
 
     @Override
     public List<SseFrame> stream(MockCompletionPlan plan) {
+        if (plan.toolFixture()) {
+            return ResponsesFixtureStream.render(plan, responseShell(plan, "in_progress"), nonStream(plan));
+        }
         List<SseFrame> frames = new ArrayList<>();
         frames.add(event("response.created", JSONObject.of("type", "response.created", "response", responseShell(plan, "in_progress")), false));
         if (plan.includeToolCalls()) {
             frames.addAll(functionCallFrames(plan));
         }
-        int textIndex = plan.toolFixture() && plan.includeToolCalls() ? plan.sample().safeToolCalls().size() : 0;
+        int textIndex = 0;
         JSONObject item = messageItem(plan, "in_progress", false);
         frames.add(event("response.output_item.added", JSONObject.of("type", "response.output_item.added", "output_index", textIndex, "item", item), false));
         frames.add(event("response.content_part.added", JSONObject.of(

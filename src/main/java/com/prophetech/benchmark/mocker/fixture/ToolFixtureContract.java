@@ -17,7 +17,7 @@ public final class ToolFixtureContract {
             "93001", MockerProtocol.OPENAI_CHAT_COMPLETIONS,
             "93002", MockerProtocol.OPENAI_RESPONSES,
             "93003", MockerProtocol.ANTHROPIC_MESSAGES);
-    private static final Pattern PROMPT = Pattern.compile("tool-fixture:([a-f0-9]{32})");
+    private static final Pattern PROMPT = Pattern.compile("tool-fixture(?:(-typed|-parameter))?:([a-f0-9]{32})");
     public static final String TOOL = "contract_lookup";
     public static final int MAX_BODY_BYTES = 16_384;
 
@@ -36,7 +36,9 @@ public final class ToolFixtureContract {
         return !suffix.isEmpty() && ("/mocker/" + code + suffix).equals(path);
     }
 
-    public record Decision(String nonce, String stage, String outcome) {
+    public enum ErrorProfile { LEGACY, TYPED, PARAMETER }
+
+    public record Decision(String nonce, String stage, String outcome, ErrorProfile profile, String param) {
         public boolean accepted() { return "accepted".equals(outcome); }
         public boolean callsTool() { return accepted() && "call".equals(stage); }
         public String text() { return (callsTool() ? "fixture-call:" : "fixture-ok:") + nonce; }
@@ -54,11 +56,17 @@ public final class ToolFixtureContract {
         String prompt = input instanceof String text ? text : first.getString("content");
         var marker = PROMPT.matcher(prompt == null ? "" : prompt);
         if (!marker.matches() || (!(input instanceof String) && !"user".equals(first.getString("role")))) {
-            return new Decision(null, "unknown", "invalid_fixture_marker");
+            return new Decision(null, "unknown", "invalid_fixture_marker", ErrorProfile.LEGACY, null);
         }
-        String nonce = marker.group(1);
+        String nonce = marker.group(2);
+        ErrorProfile profile = switch (marker.group(1) == null ? "" : marker.group(1)) {
+            case "-typed" -> ErrorProfile.TYPED;
+            case "-parameter" -> ErrorProfile.PARAMETER;
+            default -> ErrorProfile.LEGACY;
+        };
         if (turns.size() <= 1) {
-            return new Decision(nonce, "call", validTool(protocol, body) ? "accepted" : "invalid_tool_selection");
+            return new Decision(nonce, "call", validTool(protocol, body) ? "accepted" : "invalid_tool_selection",
+                    profile, "tool_choice");
         }
         JSONObject assistant = at(turns, 1);
         JSONObject result = at(turns, 2);
@@ -86,7 +94,30 @@ public final class ToolFixtureContract {
             }
             default -> false;
         };
-        return new Decision(nonce, "result", valid ? "accepted" : "invalid_tool_result");
+        return new Decision(nonce, "result", valid ? "accepted" : "invalid_tool_result", profile,
+                valid ? null : resultParameter(protocol, turns, result, callId, output));
+    }
+
+    private static String resultParameter(MockerProtocol protocol, JSONArray turns, JSONObject result, String id, String output) {
+        // 仅对存在的回填对象报告精确字段；无法归因于 ID 或值时使用容器字段。
+        String container = protocol == MockerProtocol.OPENAI_RESPONSES ? "input" : "messages";
+        if (turns.size() != 3) return container;
+        return switch (protocol) {
+            case OPENAI_CHAT_COMPLETIONS -> !"tool".equals(result.getString("role")) ? container
+                    : !id.equals(result.getString("tool_call_id")) ? "messages[2].tool_call_id"
+                    : !output.equals(result.getString("content")) ? "messages[2].content" : container;
+            case OPENAI_RESPONSES -> !typed(result, "function_call_output") ? container
+                    : !id.equals(result.getString("call_id")) ? "input[2].call_id"
+                    : !output.equals(result.getString("output")) ? "input[2].output" : container;
+            case ANTHROPIC_MESSAGES -> {
+                JSONObject block = only(result.get("content"));
+                if (!typed(block, "tool_result")) yield container;
+                if (!id.equals(block.getString("tool_use_id"))) yield "messages[2].content[0].tool_use_id";
+                if (!output.equals(block.getString("content"))) yield "messages[2].content[0].content";
+                yield container;
+            }
+            default -> container;
+        };
     }
 
     private static boolean validTool(MockerProtocol protocol, JSONObject body) {

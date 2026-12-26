@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.util.List;
+
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ToolFixtureContractTest {
@@ -35,6 +38,25 @@ class ToolFixtureContractTest {
         JSONObject missingChoice = initial(protocol);
         missingChoice.remove("tool_choice");
         assertThat(ToolFixtureContract.evaluate(protocol, missingChoice).outcome()).isEqualTo("invalid_tool_selection");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MockerProtocol.class, names = {"OPENAI_CHAT_COMPLETIONS", "OPENAI_RESPONSES", "ANTHROPIC_MESSAGES"})
+    void experimentalProfilesKeepTheSameDecisionAndNameTheIncorrectField(MockerProtocol protocol) {
+        for (String profile : List.of("typed", "parameter")) {
+            JSONObject request = followup(protocol, WRONG_ID, RESULT);
+            String field = protocol == MockerProtocol.OPENAI_RESPONSES ? "input" : "messages";
+            request.getJSONArray(field).getJSONObject(0).put("content", "tool-fixture-" + profile + ":" + NONCE);
+            var decision = ToolFixtureContract.evaluate(protocol, request);
+            assertThat(decision.profile().name()).isEqualToIgnoringCase(profile);
+            assertThat(decision.outcome()).isEqualTo("invalid_tool_result");
+            assertThat(decision.param()).isEqualTo(switch (protocol) {
+                case OPENAI_CHAT_COMPLETIONS -> "messages[2].tool_call_id";
+                case OPENAI_RESPONSES -> "input[2].call_id";
+                case ANTHROPIC_MESSAGES -> "messages[2].content[0].tool_use_id";
+                default -> throw new AssertionError();
+            });
+        }
     }
 
     @Test

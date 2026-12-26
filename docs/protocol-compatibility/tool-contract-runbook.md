@@ -18,3 +18,9 @@ docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
 每个协议验证一次强制合成工具调用、一条正确回填、一条错误 ID 以及一条错误结果；Messages 的两个请求版本分开记录。回填匹配合成 nonce、上轮调用 ID、入参和结果，**不会实际执行工具**。Responses 使用显式回填调用与结果的无状态模式，不声称验证 `previous_response_id` 或后台任务。当前脚本覆盖 JSON 两轮，不将现有 SSE 冒烟结果冒充 SSE 回填。本地 Mock 回归也不替代 AGIOne 验证。
 
 日志只记录固定 JSON 字段和明确可识别的合成字符串；其余字符串以 `[redacted]` 替代，未列字段只累计数量。不会采集普通夹具、原始请求体或认证头；Messages 只记录 `anthropic-version`。参数比较区分缺失、`null`、`false` 和 `0`；上游模型名的预期映射单列。没有唯一匹配日志时记为 `missing_or_ambiguous`，不判参数被网关删除。报告和日志按照测试环境的保留策略清理。
+
+## 错误类型对照与 Responses SSE
+
+- 合成提示词使用 `tool-fixture:<nonce>` 时，保留 `invalid_tool_result` 旧错误。`tool-fixture-typed:<nonce>` 改用 `invalid_request_error`（OpenAI 的 `code` 为 `invalid_value`），不提供 `param`；`tool-fixture-parameter:<nonce>` 在相同错误上附加具体回填参数路径。Messages 的 `param` 仅为实验扩展，不属于 Anthropic 的标准错误字段。
+- 对照应使用同一合成 nonce、同一错误回填，并分别记录直连 Mock 和经 AGIOne 的 HTTP 状态、错误码、公开参数。错误回填在 SSE 握手前拒绝时，应记录实际 JSON 错误，不能假设响应已进入 SSE。
+- Responses 专用夹具开启 `stream: true` 后，按 `sequence_number` 校验顺序，使用 `output_index` 和 item ID 核对调用及文本的 `response.output_item.done`、文本的 `response.content_part.done`，并与 `response.completed` 最终内容对账。结果回填轮不应再出现工具调用。旧压测编号不改变事件数量或格式。

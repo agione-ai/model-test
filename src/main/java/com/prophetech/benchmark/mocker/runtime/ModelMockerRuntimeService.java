@@ -122,7 +122,19 @@ public class ModelMockerRuntimeService {
         ToolFixtureEvidence.record(config.code(), request.getHeader("anthropic-version"), body, decision);
         if (!decision.accepted()) {
             JSONObject error = renderer.error(chinese ? "请求与合成工具契约不匹配。" : "The request does not match the synthetic tool contract.");
-            error.getJSONObject("error").put("code", decision.outcome());
+            JSONObject detail = error.getJSONObject("error");
+            if (decision.profile() == ToolFixtureContract.ErrorProfile.LEGACY) {
+                detail.put("code", decision.outcome());
+            } else {
+                detail.put("type", "invalid_request_error");
+                if (config.protocol() != MockerProtocol.ANTHROPIC_MESSAGES) {
+                    detail.put("code", "invalid_value");
+                }
+                // Anthropic 的 param 是本实验的结构化扩展，不宣称属于其标准 error envelope。
+                if (decision.profile() == ToolFixtureContract.ErrorProfile.PARAMETER) {
+                    detail.put("param", decision.param());
+                }
+            }
             return json(HttpStatus.BAD_REQUEST, error);
         }
         return render(config, request, renderer, planner.planFixture(config, body, decision), receivedNanos);

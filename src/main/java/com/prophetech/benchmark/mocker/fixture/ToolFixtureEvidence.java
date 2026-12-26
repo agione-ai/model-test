@@ -20,14 +20,14 @@ public final class ToolFixtureEvidence {
     private static final Set<String> VALUES = Set.of("user", "assistant", "tool", "function", "tool_use", "tool_result",
             "function_call", "function_call_output", "message", "input_text", "output_text", "object", "string", "nonce",
             "completed", "contract_lookup", "2023-06-01", "2026-10-21", "");
-    private static final Pattern SYNTHETIC = Pattern.compile("(?:[a-f0-9]{32}|(?:tool-fixture:|fixture-call:|fixture-result:|call_fixture_|call_wrong_|fc_call_fixture_)[a-f0-9]{32}|(?:gw-)?tool-contract(?:-v[0-9]+)?-(?:chat|responses|messages))");
+    private static final Pattern SYNTHETIC = Pattern.compile("(?:[a-f0-9]{32}|(?:tool-fixture(?:-typed|-parameter)?:|fixture-call:|fixture-result:|call_fixture_|call_wrong_|fc_call_fixture_)[a-f0-9]{32}|(?:gw-)?tool-contract(?:-v[0-9]+)?-(?:chat|responses|messages))");
 
     private ToolFixtureEvidence() {}
 
     public static void record(String code, String version, JSONObject body, ToolFixtureContract.Decision decision) {
         if (decision.nonce() == null) return;
         JSONObject trace = JSONObject.of("mockerCode", code, "nonce", decision.nonce(), "stage", decision.stage(),
-                "outcome", decision.outcome(), "body", project(body, 0));
+                "outcome", decision.outcome(), "errorProfile", decision.profile().name(), "body", project(body, 0));
         if (version != null) trace.put("anthropicVersion", VALUES.contains(version) ? version : "[redacted]");
         LOG.info("TOOL_FIXTURE_EVIDENCE {}", trace.toJSONString(JSONWriter.Feature.WriteNulls));
     }
