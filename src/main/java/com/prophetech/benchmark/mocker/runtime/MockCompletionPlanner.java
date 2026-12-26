@@ -2,6 +2,7 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.ExpandedFixture;
 import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
@@ -46,6 +47,11 @@ public class MockCompletionPlanner {
     MockCompletionPlan planFeature(ModelMockerConfig config, JSONObject requestBody, FeatureFixture.Decision feature) {
         return plan(config, requestBody, new MockerSample("feature-contract", config.protocol().name(),
                 List.of(feature.text()), List.of()), feature.text(), feature.usage());
+    }
+
+    MockCompletionPlan planExpanded(ModelMockerConfig config, JSONObject requestBody, ExpandedFixture fixture) {
+        return plan(config, requestBody, new MockerSample("expanded-contract", config.protocol().name(),
+                List.of(fixture.text()), fixture.tools()), fixture.text(), null);
     }
 
     private MockCompletionPlan plan(ModelMockerConfig config, JSONObject requestBody, MockerSample fixtureSample,

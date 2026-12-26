@@ -99,3 +99,5 @@ python3 scripts/static-latency/render_protocol_contract_report.py ORIGINAL_REPOR
 ```
 
 更新报告时，24 条复测记录必须与旧报告中的未验证记录逐条匹配；Header 及其他套件保留旧证据，不重测也不覆盖。取证没有唯一匹配的请求仍标记为未验证。
+
+P0–P2 扩展能力与隔离配置变体见 [增量兼容性回归手册](expanded-contract-runbook.md)。该套件独立出报告，不改变历史全量口径。

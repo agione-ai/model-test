@@ -29,7 +29,7 @@ public final class FeatureFixture {
 
     public Decision evaluate(MockerProtocol protocol, JSONObject body) {
         var req = FeatureFixtureRequest.parse(protocol, body);
-        if (req == null) return null;
+        if (req == null || req.scenario().startsWith("expand-")) return null;
         var evidence = new JSONObject();
         return switch (req.scenario()) {
             case "schema" -> finish(req, JSONObject.of("nonce", req.nonce(), "ok", true).toJSONString(),

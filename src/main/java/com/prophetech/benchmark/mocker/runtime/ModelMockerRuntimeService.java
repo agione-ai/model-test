@@ -2,6 +2,7 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.ExpandedFixture;
 import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
 import com.prophetech.benchmark.mocker.fixture.HeaderFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
@@ -124,6 +125,16 @@ public class ModelMockerRuntimeService {
         var header = HeaderFixture.parse(config.protocol(), body);
         if (header != null) {
             return renderHeaderFixture(config, body, request, renderer, header, chinese, receivedNanos);
+        }
+        var expanded = ExpandedFixture.parse(config.protocol(), body);
+        if (expanded != null) {
+            expanded.record(config.code());
+            if (expanded.errorParam() != null) {
+                var error = renderer.error(chinese ? "合成协议契约拒绝参数。" : "The synthetic protocol contract rejected a parameter.");
+                error.getJSONObject("error").putAll(expanded.errorDetails(config.protocol(), chinese));
+                return json(HttpStatus.BAD_REQUEST, error);
+            }
+            return render(config, request, renderer, planner.planExpanded(config, body, expanded), receivedNanos);
         }
         var feature = featureFixture.evaluate(config.protocol(), body);
         if (feature != null) {

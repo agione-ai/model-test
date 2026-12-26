@@ -192,7 +192,7 @@ def replace_choice_cases(records, directory):
     return [fresh[key(row)] if row['suite'] == 'parameters' and key(row) in fresh else row for row in records]
 
 
-def write_html(path, rows, choice_retest=False, headers_only=False):
+def write_html(path, rows, choice_retest=False, headers_only=False, expanded=False):
     def enc(data):
         return escape(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False))
 
@@ -206,7 +206,11 @@ def write_html(path, rows, choice_retest=False, headers_only=False):
     with path.open('x', encoding='utf-8') as out:
         out.write('''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>AGIOne 三协议兼容性回归</title><style>body{font:15px system-ui;margin:2rem;color:#192638;background:#f6f8fb}table{border-collapse:collapse;width:100%;background:white}td,th{padding:.5rem;border:1px solid #dbe3ed;text-align:left;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.fail,.blocked{color:#a41425}.pass{color:#176546}summary{cursor:pointer}.scroll{overflow-x:auto}</style>''')
-        if headers_only:
+        if expanded:
+            out.write('<h1>AGIOne 场景 3 · P0–P2 增量回归</h1><p>配置回读、网关发包、Mock 取证与对客结果独立判定。'
+                      '发布不自动审核；合成工具和媒体不代表真实模型执行能力。'
+                      '本轮不重测思考模式、prompt_cache_key、store 或 T079。</p>')
+        elif headers_only:
             out.write('<h1>AGIOne 三协议 Header 专项回归</h1><p>用独立用例验证错误映射、公开参数及网关生成的重试提示；不修改网关策略。</p>')
         else:
             out.write('<h1>AGIOne 三协议兼容性回归</h1><p>本轮不改变 AGIOne 参数策略，不重测真实模型、T079 或 store。Mock 缓存不代表供应商命中。</p>'
