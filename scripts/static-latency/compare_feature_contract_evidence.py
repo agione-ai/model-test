@@ -7,9 +7,36 @@ from pathlib import Path
 import sys
 
 
+def cache_policy_verdict(case, evidence):
+    """默认透传、已有配置和模拟上游拒绝分别判定，不允许用后一组覆盖默认组。"""
+    if evidence is None:
+        return 'unverified', False
+    seen = evidence['observed']
+    present = seen.get('cacheConfigurationPresent')
+    if present is False:
+        return 'key_missing_at_upstream', False
+    if present is not True:
+        return 'unverified', False
+    key_hash = seen.get('cacheKeySha256')
+    if not key_hash:
+        return 'key_present_but_value_unverified', False
+    if key_hash != case['sentCacheKeySha256']:
+        return 'key_changed_before_upstream', False
+    if evidence.get('accepted') is False and evidence.get('errorParam') == 'prompt_cache_key' \
+            and seen.get('syntheticKeyRejection') is True:
+        return 'confirmed_synthetic_upstream_rejection', True
+    if evidence.get('accepted') is not True or not case.get('passed'):
+        return 'key_forwarded_but_case_not_confirmed', False
+    return ('configured_reference_pass' if case['cachePolicyCase'] == 'configured_reference'
+            else 'default_passthrough_pass'), False
+
+
 def compare(case, events):
     out = {**case, 'captureCount': len(events), 'mismatches': []}
     errors = out['mismatches']
+    if 'cachePolicyCase' in case:
+        verdict, trigger = cache_policy_verdict(case, events[0] if len(events) == 1 else None)
+        out.update(cachePolicyVerdict=verdict, fallbackTriggerObserved=trigger)
     if len(events) != 1:
         errors.append({'field': 'capture', 'expected': 1, 'actual': len(events)})
         return out
@@ -43,13 +70,17 @@ def compare(case, events):
             if case['protocol'] == 'responses': expect('sentPriorHistory', False, seen.get('sentPriorHistory'))
         if 'sentReferenceSha256' in case:
             expect('referenceSha256', case['sentReferenceSha256'], seen.get('referenceSha256'))
-    if scenario == 'cache':
+    if scenario in ('cache', 'cache-reject-key'):
         expect('cacheConfigurationPresent', True, seen.get('cacheConfigurationPresent'))
         expect('cacheConfigurationMatched', True, seen.get('cacheConfigurationMatched'))
         expect('prefixContainerMatched', True, seen.get('prefixContainerMatched'))
         expect('prefixSha256', case['sentPrefixSha256'], seen.get('prefixSha256'))
         expect('cacheKeySha256', case['sentCacheKeySha256'], seen.get('cacheKeySha256'))
-        expect('simulatedCacheHit', case['case'] == 'repeat', seen.get('simulatedCacheHit'))
+        if scenario == 'cache':
+            expect('simulatedCacheHit', case['case'] == 'repeat', seen.get('simulatedCacheHit'))
+        else:
+            expect('syntheticKeyRejection', True, seen.get('syntheticKeyRejection'))
+            expect('errorParam', 'prompt_cache_key', evidence.get('errorParam'))
     return out
 
 

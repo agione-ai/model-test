@@ -94,8 +94,10 @@ def invoke(client, slug, body, version):
         except (ValueError, OSError):
             parsed = {}
         error = parsed.get('error')
-        return {'http': res.code, 'requestId': res.headers.get('x-request-id') or res.headers.get('request-id'),
-                'responseId': parsed.get('id'), 'errorCode': error.get('code') if isinstance(error, dict) else None}, parsed
+        error = error if isinstance(error, dict) else {}
+        return {'http': res.code, 'requestId': res.headers.get('x-request-id') or res.headers.get('request-id')
+                                            or res.headers.get('requestid'),
+                'responseId': parsed.get('id'), 'errorCode': error.get('code'), 'errorParam': error.get('param')}, parsed
 
 
 def probe(client, slug, model, version='2023-06-01'):

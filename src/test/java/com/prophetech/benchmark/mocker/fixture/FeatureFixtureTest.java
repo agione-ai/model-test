@@ -73,4 +73,23 @@ class FeatureFixtureTest {
                 .containsEntry("prefixSha256", FeatureFixturePayloads.digest(prefix))
                 .doesNotContainKey("cacheKeySha256");
     }
+
+    @Test
+    void syntheticRejectionRequiresReceivingTheKey() {
+        var key = "feature-cache-key:" + NONCE;
+        var fixture = new FeatureFixture();
+        var request = JSONObject.of("input", JSONArray.of(
+                JSONObject.of("role", "developer", "content", "feature-cache-prefix:" + NONCE),
+                JSONObject.of("role", "user", "content", "feature-fixture:cache-reject-key:" + NEXT)));
+        var absent = fixture.evaluate(MockerProtocol.OPENAI_RESPONSES, request);
+        assertThat(absent.evidence()).containsEntry("cacheConfigurationPresent", false)
+                .doesNotContainKey("syntheticKeyRejection");
+        request.put("prompt_cache_key", key);
+        var refused = fixture.evaluate(MockerProtocol.OPENAI_RESPONSES, request);
+        assertThat(refused.accepted()).isFalse();
+        assertThat(refused.errorParam()).isEqualTo("prompt_cache_key");
+        assertThat(refused.evidence()).containsEntry("syntheticKeyRejection", true)
+                .containsEntry("cacheKeySha256", FeatureFixturePayloads.digest(key))
+                .doesNotContainKey("simulatedCacheHit");
+    }
 }

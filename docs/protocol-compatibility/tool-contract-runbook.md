@@ -44,3 +44,19 @@ docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
 | 缓存 | 同前缀首轮、重复、改前缀，对照模拟缓存用量；OpenAI 测 `prompt_cache_key`，Messages 测 system 文本块上的 `cache_control: ephemeral`。不证明供应商真实缓存命中、最小长度、TTL 或计费。 |
 
 合成续接状态与缓存键仅写进单实例内存，各自上限 256，5 分钟后过期。`FEATURE_FIXTURE_EVIDENCE` 只记录合成 nonce、判定及特征摘要，不记录 payload、图片原文、任意前缀文本或鉴权头。缺失或无法唯一匹配的上游日志单独记，不当作字段被删除。
+
+## OpenAI 缓存键默认透传与协议配置对照
+
+产品验收规则：**未配置专门协议参数时也应先把调用者显式提供的有效 `prompt_cache_key` 原样送到上游。只有同一次请求确认上游已收到原值、又明确拒绝该字段，才进入协议配置适配。** 适配不等于一律加同名声明，也不能仅凭客户端的 502 或“缺少键”建议配置。
+
+```bash
+python3 scripts/static-latency/run_feature_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
+  --cache-policy-only --run --report reports/tool-contract/cache-policy-unique.json
+docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
+  python3 scripts/static-latency/compare_feature_contract_evidence.py reports/tool-contract/cache-policy-unique.json
+```
+
+- 默认组使用不含 `prompt_cache_key` 声明的两条 OpenAI 私有路由；已有声明的 `-cache` 两条路由必须复用同一 Mock Endpoint 和凭据绑定。脚本只读回查，不自动配置、发布或切换路由。
+- 对每种协议，两组都跑冷请求、原样重复、换前缀、换键；逐项对比 Mock 入口的缓存键与前缀摘要。缺键是 `key_missing_at_upstream`，不是“上游不接受”或成功的阴性对照。值不可观测、值被改写和明确拒绝分别记录；只看 HTTP 不判定透传。
+- 声明组另有一条**合成上游拒绝**用例：Mock 先确认该键与前缀到达，再单独拒绝该缓存键，作为“何时进入协议配置适配”的证据判定对照，不代表真实厂商拒绝，也不触发配置写入。`configured_reference_pass` 不覆盖默认组的失败。
+- 本节替代旧 A/B 报告对“未声明组 502 符合预期”的判定；旧记录仍保留当时实测 HTTP 与收包事实，不覆盖原证据。真实缓存命中仍须另行验证。

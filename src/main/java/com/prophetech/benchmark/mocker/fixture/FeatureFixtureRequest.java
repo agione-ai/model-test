@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 record FeatureFixtureRequest(MockerProtocol protocol, JSONObject body, JSONArray messages, JSONObject user,
                              String scenario, String nonce) {
     static final Pattern NONCE = Pattern.compile("[0-9a-f]{32}");
-    private static final Pattern MARKER = Pattern.compile("feature-fixture:(schema|image|state-write|state-read|cache):([0-9a-f]{32})");
+    private static final Pattern MARKER = Pattern.compile("feature-fixture:(schema|image|state-write|state-read|cache|cache-reject-key):([0-9a-f]{32})");
 
     static FeatureFixtureRequest parse(MockerProtocol protocol, JSONObject body) {
         Object input = body.get(protocol == MockerProtocol.OPENAI_RESPONSES ? "input" : "messages");

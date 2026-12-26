@@ -38,7 +38,7 @@ public final class FeatureFixture {
                     FeatureFixturePayloads.imageError(req, evidence), null, null, false, evidence);
             case "state-write" -> stateWrite(req, evidence);
             case "state-read" -> stateRead(req, evidence);
-            case "cache" -> cache(req, evidence);
+            case "cache", "cache-reject-key" -> cache(req, evidence);
             default -> throw new IllegalStateException("Unsupported synthetic fixture scenario.");
         };
     }
@@ -126,6 +126,11 @@ public final class FeatureFixture {
         if (prefixMatched) evidence.put("prefixSha256", FeatureFixturePayloads.digest(prefix));
         if (configurationMatched) evidence.put("cacheKeySha256", FeatureFixturePayloads.digest(key));
         if (!configurationMatched || !containerMatched || !prefixMatched) {
+            return finish(req, null, param, null, null, false, evidence);
+        }
+        // 对照只在确实拿到合成键后模拟明确拒绝，避免把中途丢失误判成上游不支持。
+        if (!anthropic && "cache-reject-key".equals(req.scenario())) {
+            evidence.put("syntheticKeyRejection", true);
             return finish(req, null, param, null, null, false, evidence);
         }
         boolean hit = state.cacheHit(req.protocol().name() + ':' + key + ':' + prefix);

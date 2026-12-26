@@ -67,6 +67,60 @@ def usage_for(slug, payload):
     return usage.get('cache_read_input_tokens'), usage.get('cache_creation_input_tokens')
 
 
+def build_cache_case(slug, model, marker, prefix, key):
+    body = body_for(slug, model, marker)
+    if slug == 'messages':
+        body['system'] = [{'type': 'text', 'text': prefix, 'cache_control': {'type': 'ephemeral'}}]
+    else:
+        body['prompt_cache_key'] = key
+        role = 'developer' if slug == 'responses' else 'system'
+        body['input' if slug == 'responses' else 'messages'] = [{'role': role, 'content': prefix}, user(marker)]
+    return body
+
+
+def probe_cache(client, slug, model, version='2023-06-01', *, reference=False, policy_suite=False):
+    prefix = 'feature-cache-prefix:' + uuid4().hex
+    changed = 'feature-cache-prefix:' + uuid4().hex
+    key = 'feature-cache-key:' + uuid4().hex
+    cases = [('cold', prefix, key), ('repeat', prefix, key), ('changed_prefix', changed, key)]
+    if policy_suite:
+        cases.append(('changed_key', prefix, 'feature-cache-key:' + uuid4().hex))
+        if reference:
+            cases.append(('simulated_rejection', prefix, 'feature-cache-key:' + uuid4().hex))
+    rows = []
+    for label, use_prefix, use_key in cases:
+        nonce = uuid4().hex
+        reject = label == 'simulated_rejection'
+        scenario = 'cache-reject-key' if reject else 'cache'
+        marker = f'feature-fixture:{scenario}:{nonce}'
+        body = build_cache_case(slug, model, marker, use_prefix, use_key)
+        info, payload = invoke(client, slug, body, version)
+        read, creation = usage_for(slug, payload)
+        ok = False
+        try:
+            if reject:
+                # 下游 400 与否单独记录。是否确实收到并拒绝该键，必须由上游证据进一步确认。
+                ok = info['http'] == 400 and info.get('errorCode') == 'provider_invalid_request'
+            else:
+                ok = (info['http'] == 200 and text_result(slug, payload) == 'feature-cache:' + nonce
+                      and read == (128 if label == 'repeat' else 0))
+                if slug == 'messages':
+                    ok = ok and creation == (0 if label == 'repeat' else 128)
+        except (ValueError, IndexError, TypeError, KeyError, AttributeError):
+            ok = False
+        policy = ('simulated_upstream_rejection' if reject else
+                  'configured_reference' if reference else 'default_passthrough')
+        row = {'protocol': slug, 'version': version if slug == 'messages' else None,
+               'scenario': scenario, 'case': label, 'model': model, 'nonce': nonce, 'passed': ok,
+               'expectedSuccess': not reject, 'cacheRead': read, 'cacheCreation': creation,
+               'sentPrefixSha256': digest(use_prefix),
+               'sentCacheKeySha256': digest('ephemeral' if slug == 'messages' else use_key), **info}
+        if slug != 'messages':
+            row['cachePolicyCase'] = policy
+        rows.append(row)
+    return rows
+
+
 def probe(client, slug, model, version):
     rows = []
 
@@ -84,12 +138,6 @@ def probe(client, slug, model, version):
             elif scenario == 'schema':
                 parsed = json.loads(out)
                 ok = parsed == {'nonce': nonce, 'ok': True} and parsed['ok'] is True
-            elif scenario == 'cache':
-                hit = label == 'repeat'
-                read, creation = usage_for(slug, payload)
-                ok = info['http'] == 200 and out == 'feature-cache:' + nonce and read == (128 if hit else 0)
-                if slug == 'messages': ok = ok and creation == (0 if hit else 128)
-                info['cacheRead'], info['cacheCreation'] = read, creation
             elif expected:
                 ok = info['http'] == 200 and out == expected
             else:
@@ -152,22 +200,4 @@ def probe(client, slug, model, version):
                         {'role': 'assistant', 'content': initial['fixtureOutput']}, user(marker)]}
             send('state-read', 'client_history', read, expected='feature-recalled:' + initial['nonce'])
             send('state-read', 'missing_client_history', lambda marker: body_for(slug, model, marker), positive=False)
-    prefix = 'feature-cache-prefix:' + uuid4().hex
-    changed = 'feature-cache-prefix:' + uuid4().hex
-    key = 'feature-cache-key:' + uuid4().hex
-
-    def cache(marker, use_prefix):
-        body = body_for(slug, model, marker)
-        if slug == 'messages':
-            body['system'] = [{'type': 'text', 'text': use_prefix, 'cache_control': {'type': 'ephemeral'}}]
-        else:
-            body['prompt_cache_key'] = key
-            role = 'developer' if slug == 'responses' else 'system'
-            body['input' if slug == 'responses' else 'messages'] = [{'role': role, 'content': use_prefix}, user(marker)]
-        return body
-
-    for case, use_prefix in [('cold', prefix), ('repeat', prefix), ('changed_prefix', changed)]:
-        row, _ = send('cache', case, lambda marker: cache(marker, use_prefix))
-        row['sentPrefixSha256'] = digest(use_prefix)
-        row['sentCacheKeySha256'] = digest('ephemeral' if slug == 'messages' else key)
-    return rows
+    return rows + probe_cache(client, slug, model, version)
