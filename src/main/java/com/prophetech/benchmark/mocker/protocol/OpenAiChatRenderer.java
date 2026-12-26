@@ -29,7 +29,7 @@ public class OpenAiChatRenderer implements MockProtocolRenderer {
         JSONObject choice = new JSONObject();
         choice.put("index", 0);
         choice.put("message", message);
-        choice.put("finish_reason", "stop");
+        choice.put("finish_reason", finishReason(plan));
 
         JSONObject root = new JSONObject();
         root.put("id", "chatcmpl-" + plan.id());
@@ -51,9 +51,13 @@ public class OpenAiChatRenderer implements MockProtocolRenderer {
         for (String chunk : ProtocolJson.textChunks(plan.outputText(), plan.contentChunkCount())) {
             frames.add(SseFrame.unnamed(JSON.toJSONString(chunk(plan, JSONObject.of("content", chunk), null, null)), true));
         }
-        frames.add(SseFrame.unnamed(JSON.toJSONString(chunk(plan, new JSONObject(), "stop", ProtocolJson.openAiUsage(plan.usage()))), false));
+        frames.add(SseFrame.unnamed(JSON.toJSONString(chunk(plan, new JSONObject(), finishReason(plan), ProtocolJson.openAiUsage(plan.usage()))), false));
         frames.add(SseFrame.unnamed("[DONE]", false));
         return frames;
+    }
+
+    private String finishReason(MockCompletionPlan plan) {
+        return plan.toolFixture() && plan.includeToolCalls() ? "tool_calls" : "stop";
     }
 
     @Override

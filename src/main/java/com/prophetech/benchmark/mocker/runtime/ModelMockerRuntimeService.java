@@ -2,6 +2,8 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
+import com.prophetech.benchmark.mocker.fixture.ToolFixtureEvidence;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
 import com.prophetech.benchmark.mocker.model.MockerProtocol;
 import com.prophetech.benchmark.mocker.monitoring.MockerMonitoringService;
@@ -13,6 +15,7 @@ import com.prophetech.benchmark.mocker.protocol.MockTaskProtocolRendererRegistry
 import com.prophetech.benchmark.mocker.service.ModelMockerService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -45,6 +48,8 @@ public class ModelMockerRuntimeService {
     private final MockerMediaTaskStore taskStore;
     private final MockerMonitoringService monitoringService;
     private final ExecutorService mockerVirtualExecutor;
+    @Value("${MODEL_TESTER_TOOL_FIXTURE_ENABLED:false}")
+    private boolean toolFixtureEnabled;
 
     public ModelMockerRuntimeService(
             ModelMockerService mockerService,
@@ -88,7 +93,43 @@ public class ModelMockerRuntimeService {
         }
 
         MockProtocolRenderer renderer = rendererRegistry.get(config.protocol());
-        MockCompletionPlan plan = planner.plan(config, requestBodyText);
+        if (ToolFixtureContract.reserved(config.code())) {
+            return fixture(config, requestBodyText, request, renderer, receivedNanos);
+        }
+        return render(config, request, renderer, planner.plan(config, requestBodyText), receivedNanos);
+    }
+
+    private ResponseEntity<StreamingResponseBody> fixture(ModelMockerConfig config, String text,
+            HttpServletRequest request, MockProtocolRenderer renderer, long receivedNanos) {
+        boolean chinese = "zh".equals(request.getLocale().getLanguage());
+        if (!toolFixtureEnabled || !ToolFixtureContract.matches(config.code(), config.protocol())
+                || !ToolFixtureContract.acceptsPath(config.code(), config.protocol(), request.getRequestURI())) {
+            return json(HttpStatus.NOT_FOUND, renderer.error(chinese ? "工具验证夹具未启用。" : "Tool contract fixture is not enabled."));
+        }
+        JSONObject body = null;
+        if (text != null && text.length() <= ToolFixtureContract.MAX_BODY_BYTES) {
+            try {
+                body = JSON.parseObject(text);
+            } catch (RuntimeException ignored) {
+                // 畸形请求不进入证据日志。
+            }
+        }
+        if (body == null) {
+            return json(HttpStatus.BAD_REQUEST, renderer.error(chinese ? "夹具请求必须是限长的 JSON 对象。"
+                    : "The fixture requires a JSON object within the size limit."));
+        }
+        var decision = ToolFixtureContract.evaluate(config.protocol(), body);
+        ToolFixtureEvidence.record(config.code(), request.getHeader("anthropic-version"), body, decision);
+        if (!decision.accepted()) {
+            JSONObject error = renderer.error(chinese ? "请求与合成工具契约不匹配。" : "The request does not match the synthetic tool contract.");
+            error.getJSONObject("error").put("code", decision.outcome());
+            return json(HttpStatus.BAD_REQUEST, error);
+        }
+        return render(config, request, renderer, planner.planFixture(config, body, decision), receivedNanos);
+    }
+
+    private ResponseEntity<StreamingResponseBody> render(ModelMockerConfig config, HttpServletRequest request,
+            MockProtocolRenderer renderer, MockCompletionPlan plan, long receivedNanos) {
         long plannedNanos = System.nanoTime();
         MockerMonitoringContext context = monitoringService.begin(config, request, plan.stream());
         if (plan.stream()) {

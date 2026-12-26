@@ -1,0 +1,20 @@
+# 三协议工具夹具运行手册
+
+方案 B 扩展 Model Tester，使用专用 `93001`（Chat）、`93002`（Responses）、`93003`（Messages）与 AGIOne 私有命名空间 `gw-tool-contract`。只有在显式开启、编号和协议匹配、通过 Mock 专用上游凭据后，才处理夹具请求。既有 92xxx 不进入夹具或采集逻辑。
+
+1. 先构建并在获准的测试环境使用 `deploy.sh` 部署，给服务环境传入 `MODEL_TESTER_TOOL_FIXTURE_ENABLED=true`。回归结束后可以关闭开关重新部署；开关默认关闭。检查是否有旧的同编号资源；遇到不一致，停止而不是覆盖。
+2. 使用独立的高熵 `MODEL_TESTER_TOOL_FIXTURE_UPSTREAM_KEY`（由本机安全配置注入，不放命令参数、报告或提交中）。确认 AGIOne 可访问 **Model Tester 应用**的受控内网入口，旧的窄版 Chat 代理不能接收这三个路由。下方地址仅为占位符，按实际环境填写。
+3. 发布和推理分开授权。`--apply` 只创建缺失资源并提交审核，不自动审核；已存在的资源必须匹配。`--run` 仅在三条已发布并通过回读的情况下发出少量推理，可能消耗隔离测试额度。
+
+```bash
+python3 scripts/static-latency/run_tool_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT --apply
+python3 scripts/static-latency/run_tool_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
+  --run --report reports/tool-contract/run-unique.json
+# 在部署项目目录使用实际容器，限制日志时间窗；格式化后的输出只含本轮 nonce。
+docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
+  python3 scripts/static-latency/compare_tool_contract_evidence.py reports/tool-contract/run-unique.json
+```
+
+每个协议验证一次强制合成工具调用、一条正确回填、一条错误 ID 以及一条错误结果；Messages 的两个请求版本分开记录。回填匹配合成 nonce、上轮调用 ID、入参和结果，**不会实际执行工具**。Responses 使用显式回填调用与结果的无状态模式，不声称验证 `previous_response_id` 或后台任务。当前脚本覆盖 JSON 两轮，不将现有 SSE 冒烟结果冒充 SSE 回填。本地 Mock 回归也不替代 AGIOne 验证。
+
+日志只记录固定 JSON 字段和明确可识别的合成字符串；其余字符串以 `[redacted]` 替代，未列字段只累计数量。不会采集普通夹具、原始请求体或认证头；Messages 只记录 `anthropic-version`。参数比较区分缺失、`null`、`false` 和 `0`；上游模型名的预期映射单列。没有唯一匹配日志时记为 `missing_or_ambiguous`，不判参数被网关删除。报告和日志按照测试环境的保留策略清理。

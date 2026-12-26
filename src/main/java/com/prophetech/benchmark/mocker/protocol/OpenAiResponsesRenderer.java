@@ -38,12 +38,13 @@ public class OpenAiResponsesRenderer implements MockProtocolRenderer {
         if (plan.includeToolCalls()) {
             frames.addAll(functionCallFrames(plan));
         }
+        int textIndex = plan.toolFixture() && plan.includeToolCalls() ? plan.sample().safeToolCalls().size() : 0;
         JSONObject item = messageItem(plan, "in_progress", false);
-        frames.add(event("response.output_item.added", JSONObject.of("type", "response.output_item.added", "output_index", 0, "item", item), false));
+        frames.add(event("response.output_item.added", JSONObject.of("type", "response.output_item.added", "output_index", textIndex, "item", item), false));
         frames.add(event("response.content_part.added", JSONObject.of(
                 "type", "response.content_part.added",
                 "item_id", item.getString("id"),
-                "output_index", 0,
+                "output_index", textIndex,
                 "content_index", 0,
                 "part", JSONObject.of("type", "output_text", "text", "")
         ), false));
@@ -51,7 +52,7 @@ public class OpenAiResponsesRenderer implements MockProtocolRenderer {
             frames.add(event("response.output_text.delta", JSONObject.of(
                     "type", "response.output_text.delta",
                     "item_id", item.getString("id"),
-                    "output_index", 0,
+                    "output_index", textIndex,
                     "content_index", 0,
                     "delta", chunk
             ), true));
@@ -59,7 +60,7 @@ public class OpenAiResponsesRenderer implements MockProtocolRenderer {
         frames.add(event("response.output_text.done", JSONObject.of(
                 "type", "response.output_text.done",
                 "item_id", item.getString("id"),
-                "output_index", 0,
+                "output_index", textIndex,
                 "content_index", 0,
                 "text", plan.outputText()
         ), false));
@@ -89,7 +90,7 @@ public class OpenAiResponsesRenderer implements MockProtocolRenderer {
         root.put("created_at", plan.createdEpochSeconds());
         root.put("status", status);
         root.put("model", plan.config().model());
-        root.put("parallel_tool_calls", true);
+        root.put("parallel_tool_calls", !plan.toolFixture() || !Boolean.FALSE.equals(plan.requestBody().get("parallel_tool_calls")));
         root.put("temperature", plan.requestBody().getDouble("temperature"));
         root.put("top_p", plan.requestBody().getDouble("top_p"));
         return root;

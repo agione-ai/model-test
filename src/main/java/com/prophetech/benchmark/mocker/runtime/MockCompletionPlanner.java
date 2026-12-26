@@ -2,6 +2,7 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
 import com.prophetech.benchmark.mocker.model.SampledValue;
 import org.springframework.stereotype.Component;
@@ -28,16 +29,24 @@ public class MockCompletionPlanner {
     }
 
     public MockCompletionPlan plan(ModelMockerConfig config, String requestBodyText) {
-        JSONObject requestBody = parseRequestBody(requestBodyText);
+        return plan(config, parseRequestBody(requestBodyText), null);
+    }
+
+    MockCompletionPlan planFixture(ModelMockerConfig config, JSONObject requestBody, ToolFixtureContract.Decision fixture) {
+        return plan(config, requestBody, fixture);
+    }
+
+    private MockCompletionPlan plan(ModelMockerConfig config, JSONObject requestBody, ToolFixtureContract.Decision fixture) {
         SampledValue firstToken = sampler.sample(config.firstTokenLatency());
         SampledValue completion = sampler.sample(config.completionLatency());
         SampledValue outputTokens = sampler.sample(config.outputTokens());
-        MockerSample sample = sampleRepository.load(config.samplePath());
+        MockerSample sample = fixture == null ? sampleRepository.load(config.samplePath()) : fixture.sample();
         int inputTokens = tokenEstimator.estimateInputTokens(requestBody);
         int cacheTokens = tokenEstimator.estimateCacheTokens(requestBody, inputTokens);
         int plannedOutputTokens = Math.max(1, Math.toIntExact(Math.min(Integer.MAX_VALUE, outputTokens.value())));
-        String outputText = textGenerator.generate(sample, plannedOutputTokens);
-        boolean includeToolCalls = requestBody.containsKey("tools") && !sample.safeToolCalls().isEmpty();
+        String outputText = fixture == null ? textGenerator.generate(sample, plannedOutputTokens) : fixture.text();
+        boolean includeToolCalls = fixture == null
+                ? requestBody.containsKey("tools") && !sample.safeToolCalls().isEmpty() : fixture.callsTool();
         int contentChunkCount = contentChunkCount(config, firstToken.value(), completion.value(), plannedOutputTokens);
 
         return new MockCompletionPlan(

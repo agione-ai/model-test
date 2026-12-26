@@ -32,7 +32,7 @@ public class AnthropicMessagesRenderer implements MockProtocolRenderer {
         root.put("role", "assistant");
         root.put("model", plan.config().model());
         root.put("content", content);
-        root.put("stop_reason", "end_turn");
+        root.put("stop_reason", stopReason(plan));
         root.put("stop_sequence", null);
         root.put("usage", ProtocolJson.anthropicUsage(plan.usage()));
         return root;
@@ -63,11 +63,15 @@ public class AnthropicMessagesRenderer implements MockProtocolRenderer {
         }
         frames.add(event("message_delta", JSONObject.of(
                 "type", "message_delta",
-                "delta", JSONObject.of("stop_reason", "end_turn", "stop_sequence", null),
+                "delta", JSONObject.of("stop_reason", stopReason(plan), "stop_sequence", null),
                 "usage", JSONObject.of("output_tokens", plan.usage().outputTokens())
         ), false));
         frames.add(event("message_stop", JSONObject.of("type", "message_stop"), false));
         return frames;
+    }
+
+    private String stopReason(MockCompletionPlan plan) {
+        return plan.toolFixture() && plan.includeToolCalls() ? "tool_use" : "end_turn";
     }
 
     @Override

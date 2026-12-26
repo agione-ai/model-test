@@ -183,7 +183,7 @@ class StaticModelProvisioner:
                 'displayName': display_name,
                 'type': 1,
                 'subType': 1,
-                'supportFunction': 1 if spec.protocol == 'OPENAI_CHAT_COMPLETIONS' else 0,
+                'supportFunction': self._supports_function(spec),
                 'supportReasoning': 0,
                 'supportWebSearch': 0,
                 'contextWindow': 131072,
@@ -299,7 +299,7 @@ class StaticModelProvisioner:
         body = {
             'type': 1,
             'subType': 1,
-            'supportFunction': 1 if spec.protocol == 'OPENAI_CHAT_COMPLETIONS' else 0,
+            'supportFunction': self._supports_function(spec),
             'supportReasoning': 0,
             'supportWebSearch': 0,
             'contextWindow': 131072,
@@ -322,6 +322,10 @@ class StaticModelProvisioner:
             body['billingRuleType'] = 1
             body['billConfig'] = self.unit_price.bill_config_json()
         return body
+
+    @staticmethod
+    def _supports_function(spec):
+        return int(spec.protocol == 'OPENAI_CHAT_COMPLETIONS')
 
     def _ensure_direct_model(self, *, bp, spec, platform_id, meta_id, meta_name, source_id, endpoint_id, binding_id):
         body = self._common_model_body(
