@@ -209,7 +209,7 @@ def write_html(path, rows, choice_retest=False, headers_only=False, expanded=Fal
         if expanded:
             out.write('<h1>AGIOne 场景 3 · P0–P2 增量回归</h1><p>配置回读、网关发包、Mock 取证与对客结果独立判定。'
                       '发布不自动审核；合成工具和媒体不代表真实模型执行能力。'
-                      '本轮不重测思考模式、prompt_cache_key、store 或 T079。</p>')
+                      '范围以表格为准；不重测 prompt_cache_key、store 或 T079。</p>')
         elif headers_only:
             out.write('<h1>AGIOne 三协议 Header 专项回归</h1><p>用独立用例验证错误映射、公开参数及网关生成的重试提示；不修改网关策略。</p>')
         else:

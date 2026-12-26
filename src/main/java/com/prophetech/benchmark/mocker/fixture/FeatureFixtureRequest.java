@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 record FeatureFixtureRequest(MockerProtocol protocol, JSONObject body, JSONArray messages, JSONObject user,
                              String scenario, String nonce) {
     static final Pattern NONCE = Pattern.compile("[0-9a-f]{32}");
-    private static final Pattern MARKER = Pattern.compile("feature-fixture:(schema|image|state-write|state-read|cache|cache-reject-key|expand-params|expand-conflict|expand-schema|expand-image-url|expand-file|expand-audio|expand-multi|expand-multi-result):([0-9a-f]{32})");
+    private static final Pattern MARKER = Pattern.compile("feature-fixture:(schema|image|state-write|state-read|cache|cache-reject-key|expand-params|expand-conflict|expand-schema|expand-image-url|expand-file|expand-audio|expand-multi|expand-multi-result|expand-schema-path|expand-schema-unknown|expand-terminal-cut|expand-terminal-refusal|expand-reason|expand-reason-unsupported|expand-reason-wire|expand-reason-replay):([0-9a-f]{32})");
 
     static FeatureFixtureRequest parse(MockerProtocol protocol, JSONObject body) {
         Object input = body.get(protocol == MockerProtocol.OPENAI_RESPONSES ? "input" : "messages");
@@ -30,7 +30,7 @@ record FeatureFixtureRequest(MockerProtocol protocol, JSONObject body, JSONArray
             if (content == null) {
                 // Messages 工具结果必须排在用户续接文本前；只为专用多工具用例识别后续标记。
                 content = parts.stream().map(FeatureFixtureRequest::object).map(p -> p.get("text"))
-                        .filter(t -> t instanceof String s && s.startsWith("feature-fixture:expand-multi-result:"))
+                        .filter(t -> t instanceof String s && (s.startsWith("feature-fixture:expand-multi-result:") || s.startsWith("feature-fixture:expand-reason-replay:")))
                         .findFirst().orElse(null);
             }
         }

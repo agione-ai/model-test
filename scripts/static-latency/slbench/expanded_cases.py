@@ -21,6 +21,8 @@ class Case:
     expected: dict = field(default_factory=dict)
     error: str | None = None
     usage: bool = False
+    error_http: int = 400
+    public_path: bool = True
 
 
 def parameter_cases(slug, version):

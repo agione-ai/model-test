@@ -14,15 +14,18 @@ def analyze(raw, captures):
     suite = raw.get('suite') or ('parameters' if scenario == 'expand-params' else 'multi-tools' if scenario.startswith('expand-multi')
                                  else 'responses-state' if scenario == 'expand-conflict' else 'content')
     if 'status' in raw:
-        return entry(suite, name, raw, raw['status'], [issue('stage', 'verified', raw.get('reason') or raw.get('drift'))] if raw['status'] != 'pass' else [],
-                     [issue('publication', 'Current published configuration', {k: raw[k] for k in ('model', 'rootId', 'revisionRole', 'version', 'modelStatus', 'auditStatus', 'submitted', 'errorType') if k in raw})]
-                     if suite == 'publication' else [])
+        return entry(suite, name, raw, raw['status'], [issue('stage', 'verified', raw.get('reason') or raw.get('drift'))] if raw['status'] not in ('pass', 'observed') else [],
+                     [issue('publication', 'Current published configuration', {k: raw[k] for k in ('model', 'rootId', 'revisionRole', 'version', 'draftVersion', 'draftAuditStatus', 'modelStatus', 'auditStatus', 'supportReasoning', 'submitted', 'savedDraft', 'errorType') if k in raw})]
+                     if suite in ('publication', 'reasoning-publication', 'draft-publication')
+                     else [issue('discovery', 'read-only evidence', raw.get('reason'))] if raw['status'] == 'observed' else [])
     if raw.get('blocked') or raw.get('transportError'):
         return entry(suite, name, raw, 'blocked', [issue('execution', 'completed', raw.get('blocked') or raw.get('transportError'))])
     matches = [r for r in captures.get(raw['nonce'], []) if r.get('code') == SPECS[raw['protocol']].code and r.get('scenario') == scenario]
     error = raw.get('expectedErrorPath')
     notes = [issue('response/error', error, {'param': raw.get('errorParam'), 'code': raw.get('errorCode'),
                                           'pathNamed': raw.get('publicPathMatched')})] if error else []
+    if 'capabilityEnabled' in raw:
+        notes.append(issue('fixture/capability', 'supportReasoning test profile', raw['capabilityEnabled']))
     if not matches:
         if error and raw['entry'] == 'gateway' and raw.get('clientCheck'):
             # 只证明 400 且公开了预期字段，不把没有 Mock 日志直接当成确定的网关前置拒绝。
@@ -38,8 +41,10 @@ def analyze(raw, captures):
         if capture.get('errorParam') != error:
             issues.append(issue(f'mock/{index}/errorParam', error, capture.get('errorParam')))
     if not raw.get('clientCheck'):
-        issues.append(issue('response', '400 + public path' if error else '200 + expected synthetic behavior',
-                            {'http': raw.get('http'), 'contentType': raw.get('contentType'), 'usageObserved': raw.get('usageObserved')}))
+        issues.append(issue('response', {'http': raw.get('expectedHttp', 400), 'publicPath': raw.get('expectPublicPath', True)}
+                            if error else '200 + expected synthetic behavior',
+                            {'http': raw.get('http'), 'contentType': raw.get('contentType'), 'usageObserved': raw.get('usageObserved'),
+                             **({'wireTerminals': raw['wireTerminals']} if 'wireTerminals' in raw else {})}))
     return entry(suite, name, raw, 'fail' if issues else 'pass', issues, notes)
 
 

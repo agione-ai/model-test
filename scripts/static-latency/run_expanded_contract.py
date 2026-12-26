@@ -7,12 +7,16 @@ from pathlib import Path
 from uuid import uuid4
 
 from slbench.config import BenchBlocked, load_env
+from slbench.closure_cases import closure_probe, reasoning_probe
+from slbench.closure_draft import draft_check
+from slbench.closure_discovery import management_endpoint_probes
 from slbench.expanded_cases import Case
 from slbench.expanded_probe import call, marker, probe
 from slbench.expanded_publication import publication
 from slbench.feature_fixture_probe import body_for
 from slbench.gateway import AgioneClient
 from slbench.tool_fixture_provision import prepare_provisioner
+from slbench.tool_fixture_provision import SPECS
 
 
 BLOCKED = {
@@ -29,19 +33,54 @@ BLOCKED = {
 }
 
 
-def active_config_probes(client, origin, key, row):
+def active_config_probes(client, origin, key, row, draft=False):
     slug, model = row['protocol'], row['model']
     for name, params, expected in (
         ('no_implicit_default', {}, {'top_p': '[absent]'}),
         ('condition_active', {'expand_gate': True, 'expand_value': 0.6}, {'top_p': 0.6, 'expand_value': '[absent]'}),
         ('condition_inactive', {'expand_gate': False, 'expand_value': 0.6}, {'top_p': '[absent]', 'expand_value': '[absent]'}),
     ):
+        if draft:
+            expected = {**expected, 'temperature': '[absent]'}
         version = '2023-06-01' if slug == 'messages' else None
         nonce = uuid4().hex
         purpose = 'expand-params'
         result = call(client, slug, version, Case(name, purpose, {**body_for(slug, model, marker(purpose, nonce)), **params}, expected),
                       nonce, 'gateway', origin, key)[0]
-        yield {**result, 'suite': 'publication', 'model': model, 'modelVersion': row.get('version')}
+        yield {**result, 'suite': 'draft-publication' if draft else 'publication', 'model': model, 'modelVersion': row.get('version')}
+
+
+def closure_rows(manager, key, targets, args):
+    client, origin = manager.client, manager.mock_base
+    if args.run:
+        yield from closure_probe(client, origin, key, targets)
+        yield from management_endpoint_probes(client)
+    for variant in publication(manager, targets):
+        draft = draft_check(manager, variant, args.save_isolated_drafts)
+        yield draft
+        if draft['status'] == 'pass' and args.run:
+            yield from active_config_probes(client, origin, key, variant, draft=True)
+    for enabled in publication(manager, targets, args.submit_publication, reasoning=True):
+        yield enabled
+        if not args.run:
+            continue
+        slug = enabled['protocol']
+        base = targets[slug]
+        config = client.call('provider', f"/v2/models/detail/{base['rootId']}")
+        if (config.get('revisionRole'), config.get('modelStatus'), config.get('auditStatus'), config.get('supportReasoning')) == ('CURRENT', 3, 1, 0):
+            yield from reasoning_probe(client, origin, key, slug, False, base['model'])
+        else:
+            yield {'suite': 'reasoning-parameters', 'case': 'disabled_variant', 'protocol': slug,
+                   'status': 'blocked', 'reason': 'reasoning_disabled_baseline_not_verified'}
+        yield from reasoning_probe(client, origin, key, slug, True, SPECS[slug].model, entry='direct')
+        if enabled['status'] == 'pass':
+            yield from reasoning_probe(client, origin, key, slug, True, enabled['model'])
+    for name, reason in BLOCKED.items():
+        if name == 'schema/truncation_or_refusal':
+            continue
+        if name == 'publication/draft_isolation_republish':
+            name, reason = 'publication/republish_activation', 'saved_draft_not_submitted_requires_separate_review'
+        yield {'suite': 'remaining', 'case': name, 'status': 'blocked', 'reason': reason}
 
 
 def main():
@@ -50,11 +89,15 @@ def main():
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--run', action='store_true', help='只用已发布的隔离 Mock 进行推理。')
     p.add_argument('--submit-publication', action='store_true', help='仅提交不存在的独立配置变体；不审核、不覆盖。')
+    p.add_argument('--closure', action='store_true', help='仅补跑隔离终态、错误路径、草稿和思考模式。')
+    p.add_argument('--save-isolated-drafts', action='store_true', help='只为本套件配置变体新建草稿，不提交审核。')
     args = p.parse_args()
+    if args.save_isolated_drafts and not args.closure:
+        p.error('--save-isolated-drafts requires --closure')
     try:
         env = load_env()
-        if args.submit_publication and env.get('AGIONE_ISOLATED_TEST') != '1':
-            raise BenchBlocked('Submitting model variants requires AGIONE_ISOLATED_TEST=1.')
+        if (args.submit_publication or args.save_isolated_drafts) and env.get('AGIONE_ISOLATED_TEST') != '1':
+            raise BenchBlocked('Submitting isolated models or saving drafts requires AGIONE_ISOLATED_TEST=1.')
         client = AgioneClient(env, require_inference=args.run)
         manager = prepare_provisioner(client, env, args.mock_base_url, False)
         targets = manager.provision()
@@ -66,6 +109,10 @@ def main():
         with args.report.open('x', encoding='utf-8', buffering=1) as out:
             def append(row):
                 out.write(json.dumps(row, ensure_ascii=False) + '\n')
+            if args.closure:
+                for row in closure_rows(manager, key, targets, args):
+                    append(row)
+                return 0
             for variant in publication(manager, targets, args.submit_publication):
                 append(variant)
                 if variant['status'] == 'pass' and args.run:

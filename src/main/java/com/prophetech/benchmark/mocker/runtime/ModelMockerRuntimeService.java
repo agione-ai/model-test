@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.prophetech.benchmark.mocker.fixture.ExpandedFixture;
 import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
+import com.prophetech.benchmark.mocker.fixture.FixtureWire;
 import com.prophetech.benchmark.mocker.fixture.HeaderFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureEvidence;
@@ -134,6 +135,8 @@ public class ModelMockerRuntimeService {
                 error.getJSONObject("error").putAll(expanded.errorDetails(config.protocol(), chinese));
                 return json(HttpStatus.BAD_REQUEST, error);
             }
+            var wire = expanded.wire(config.protocol(), config.model());
+            if (wire != null) return renderFixtureWire(wire, body.getBooleanValue("stream"));
             return render(config, request, renderer, planner.planExpanded(config, body, expanded), receivedNanos);
         }
         var feature = featureFixture.evaluate(config.protocol(), body);
@@ -160,6 +163,19 @@ public class ModelMockerRuntimeService {
             return json(HttpStatus.BAD_REQUEST, error);
         }
         return render(config, request, renderer, planner.planFixture(config, body, decision), receivedNanos);
+    }
+
+    private ResponseEntity<StreamingResponseBody> renderFixtureWire(FixtureWire wire, boolean sse) {
+        if (!sse) return json(HttpStatus.OK, wire.body());
+        var formatter = new SseFrameFormatter();
+        // 专用夹具写出有限个固定协议事件，不创建异步后台资源。
+        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).cacheControl(CacheControl.noCache())
+                .body(output -> {
+                    for (var frame : wire.events()) {
+                        output.write(formatter.format(frame));
+                        output.flush();
+                    }
+                });
     }
 
     private ResponseEntity<StreamingResponseBody> renderHeaderFixture(ModelMockerConfig config, JSONObject body,

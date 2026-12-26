@@ -7,6 +7,7 @@ from urllib.request import Request
 from uuid import uuid4
 
 from .expanded_cases import Case, content_cases, parameter_cases, tool_continuation, tool_request
+from .closure_wire import analyze_wire
 from .expanded_tool_stream import tool_stream_payload
 from .feature_fixture_probe import body_for
 from .gateway import OPENER
@@ -48,6 +49,9 @@ def call(client, slug, version, case, nonce, entry, origin, key):
     req = Request(url, data=json.dumps(case.body).encode(), headers=headers, method='POST')
     row = {'case': case.name, 'scenario': case.scenario, 'nonce': nonce, 'entry': entry, 'protocol': slug,
            'version': version, 'expected': case.expected, 'expectedErrorPath': case.error}
+    if case.error:
+        row['expectedHttp'] = case.error_http
+        row['expectPublicPath'] = case.public_path
     try:
         try:
             response = OPENER.open(req, timeout=15)
@@ -70,11 +74,23 @@ def call(client, slug, version, case, nonce, entry, origin, key):
             code = err.get('code')
             message = err.get('message')
             row['errorParam'] = param if param == case.error else None
-            row['errorCode'] = code if code in ('model_unavailable', 'provider_invalid_request', 'invalid_value') else None
+            row['errorCode'] = code if code in ('model_unavailable', 'provider_invalid_request', 'invalid_value',
+                                                'unsupported_parameter') else None
             # 不持久化任意供应商文本，Messages 使用安全字段名作为是否公开路径的判定。
             named = isinstance(message, str) and re.search(r'(?<!\w)' + re.escape(case.error) + r'(?!\w)', message)
             row['publicPathMatched'] = param == case.error or bool(named)
-            row['clientCheck'] = row['http'] == 400 and row['contentType'] == 'application/json' and row['publicPathMatched']
+            row['clientCheck'] = (row['http'] == case.error_http and row['contentType'] == 'application/json'
+                                  and row['publicPathMatched'] == case.public_path)
+        elif case.scenario == 'expand-reason-wire' or case.scenario.startswith('expand-terminal-'):
+            stream = case.body.get('stream', False)
+            expected_media = 'text/event-stream' if stream else 'application/json'
+            checked, replay = analyze_wire(slug, case.scenario, nonce, data, stream)
+            row['clientCheck'] = row['http'] == 200 and row['contentType'] == expected_media and checked
+            if stream and not checked:
+                # 仅给失败流保留受控终态名称；不把事件正文带入证据。
+                kinds = {'error', 'platform_error', 'response.completed', 'response.incomplete', 'response.failed', 'message_stop', '[DONE]'}
+                row['wireTerminals'] = [x.get('type') for x in events(data) if x.get('type') in kinds][-4:]
+            return row, replay
         elif case.body.get('stream'):
             if case.scenario == 'expand-multi':
                 calls = extract_calls(slug, tool_stream_payload(slug, data), nonce)

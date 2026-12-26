@@ -9,13 +9,14 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.Set;
 
+import static com.prophetech.benchmark.mocker.fixture.FeatureFixtureRequest.object;
 
 /** 仅处理专用隔离路由上的合成标记；所有收包证据均投影为固定字段和值。 */
 public record ExpandedFixture(String nonce, String scenario, String text, String errorParam,
                               List<ToolCallSpec> tools, JSONObject observed) {
     private static final Set<String> SAFE = Set.of("scene3-stop", "bad-type", "message.output_text.logprobs");
     private static final List<String> FIELDS = List.of("top_p", "top_k", "stop", "stop_sequences", "logprobs", "top_logprobs",
-            "stream", "max_tokens", "max_completion_tokens", "max_output_tokens", "expand_gate", "expand_value");
+            "stream", "temperature", "max_tokens", "max_completion_tokens", "max_output_tokens", "expand_gate", "expand_value");
 
     public static ExpandedFixture parse(MockerProtocol protocol, JSONObject body) {
         var request = FeatureFixtureRequest.parse(protocol, body);
@@ -28,6 +29,15 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
                         JSONObject.of("matched", conflict), null, List.of());
             }
             case "expand-schema", "expand-image-url", "expand-file", "expand-audio" -> ExpandedFixtureContent.evaluate(request);
+            case "expand-schema-path", "expand-schema-unknown" -> {
+                var format = object(object(body.get("output_config")).get("format"));
+                boolean parent = "expand-schema-path".equals(request.scenario());
+                String target = parent ? "output_config.format" : "output_config.format.scene3_missing";
+                yield finish(request, target, JSONObject.of("parentPresent", !format.isEmpty(),
+                        "unknownPresent", format.containsKey("scene3_missing")), null, List.of());
+            }
+            case "expand-terminal-cut", "expand-terminal-refusal" -> finish(request, null, new JSONObject(), null, List.of());
+            case "expand-reason", "expand-reason-unsupported", "expand-reason-wire", "expand-reason-replay" -> ReasoningFixture.evaluate(request);
             case "expand-multi", "expand-multi-result" -> ExpandedToolFixture.evaluate(request);
             default -> null;
         };
@@ -66,10 +76,12 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
 
     public JSONObject errorDetails(MockerProtocol protocol, boolean chinese) {
         // Messages 以可归因的固定参数说明呈现，不添加 OpenAI 专用 param 字段。
-        var error = JSONObject.of("type", "invalid_request_error", "message", chinese
-                ? "参数 '" + errorParam + "' 的值无效。" : "Invalid value for '" + errorParam + "'.");
+        boolean unsupported = "expand-reason-unsupported".equals(scenario);
+        var error = JSONObject.of("type", "invalid_request_error", "message", unsupported
+                ? (chinese ? "不支持参数 '" + errorParam + "'。" : "Unsupported parameter: '" + errorParam + "'.")
+                : (chinese ? "参数 '" + errorParam + "' 的值无效。" : "Invalid value for '" + errorParam + "'."));
         if (protocol != MockerProtocol.ANTHROPIC_MESSAGES) {
-            error.put("code", "invalid_value");
+            error.put("code", unsupported ? "unsupported_parameter" : "invalid_value");
             error.put("param", errorParam);
         }
         return error;
@@ -79,5 +91,14 @@ public record ExpandedFixture(String nonce, String scenario, String text, String
         var data = JSONObject.of("code", code, "nonce", nonce, "scenario", scenario, "observed", observed);
         if (errorParam != null) data.put("errorParam", errorParam);
         LoggerFactory.getLogger(ExpandedFixture.class).info("EXPANDED_FIXTURE_EVIDENCE {}", data.toJSONString());
+    }
+
+    public FixtureWire wire(MockerProtocol protocol, String providerModel) {
+        return switch (scenario) {
+            case "expand-terminal-cut", "expand-terminal-refusal" ->
+                    FixtureWire.terminal(protocol, nonce, providerModel, "expand-terminal-cut".equals(scenario));
+            case "expand-reason-wire" -> FixtureWire.reasoning(protocol, nonce, providerModel);
+            default -> null;
+        };
     }
 }

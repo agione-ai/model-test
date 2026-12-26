@@ -18,9 +18,9 @@ class ExpandedFixtureTest {
 
     @Test
     void parameterEvidenceSeparatesAbsentFromNullAndReportsRealInvalidField() {
-        var missing = ExpandedFixture.parse(MockerProtocol.OPENAI_RESPONSES, request("expand-params", JSONObject.of("temperature", 0.2)));
+        var missing = ExpandedFixture.parse(MockerProtocol.OPENAI_RESPONSES, request("expand-params", JSONObject.of("unlisted", 0.2)));
         assertFalse(missing.observed().containsKey("top_p"));
-        assertFalse(missing.observed().containsKey("temperature"));
+        assertFalse(missing.observed().containsKey("unlisted"));
         var bad = ExpandedFixture.parse(MockerProtocol.OPENAI_RESPONSES, request("expand-params", JSONObject.of("top_p", null)));
         assertEquals("[null]", bad.observed().get("top_p"));
         assertEquals("top_p", bad.errorParam());
