@@ -100,7 +100,7 @@ public class AnthropicMessagesRenderer implements MockProtocolRenderer {
         message.put("stop_sequence", null);
         message.put("usage", JSONObject.of(
                 "input_tokens", plan.usage().uncachedInputTokens(),
-                "cache_creation_input_tokens", 0,
+                "cache_creation_input_tokens", plan.usage().cacheCreationTokens(),
                 "cache_read_input_tokens", plan.usage().cacheTokens(),
                 "output_tokens", 1
         ));

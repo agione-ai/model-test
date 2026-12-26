@@ -2,6 +2,7 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureEvidence;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
@@ -48,6 +49,7 @@ public class ModelMockerRuntimeService {
     private final MockerMediaTaskStore taskStore;
     private final MockerMonitoringService monitoringService;
     private final ExecutorService mockerVirtualExecutor;
+    private final FeatureFixture featureFixture = new FeatureFixture();
     @Value("${MODEL_TESTER_TOOL_FIXTURE_ENABLED:false}")
     private boolean toolFixtureEnabled;
 
@@ -118,6 +120,10 @@ public class ModelMockerRuntimeService {
             return json(HttpStatus.BAD_REQUEST, renderer.error(chinese ? "夹具请求必须是限长的 JSON 对象。"
                     : "The fixture requires a JSON object within the size limit."));
         }
+        var feature = featureFixture.evaluate(config.protocol(), body);
+        if (feature != null) {
+            return renderFeature(config, body, request, renderer, feature, chinese, receivedNanos);
+        }
         var decision = ToolFixtureContract.evaluate(config.protocol(), body);
         ToolFixtureEvidence.record(config.code(), request.getHeader("anthropic-version"), body, decision);
         if (!decision.accepted()) {
@@ -140,6 +146,23 @@ public class ModelMockerRuntimeService {
         return render(config, request, renderer, planner.planFixture(config, body, decision), receivedNanos);
     }
 
+    private ResponseEntity<StreamingResponseBody> renderFeature(ModelMockerConfig config, JSONObject body,
+            HttpServletRequest request, MockProtocolRenderer renderer, FeatureFixture.Decision feature,
+            boolean chinese, long receivedNanos) {
+        featureFixture.record(config.code(), request.getHeader("anthropic-version"), feature);
+        if (!feature.accepted()) {
+            JSONObject error = renderer.error(chinese ? "请求与合成功能契约不匹配。"
+                    : "The request does not match the synthetic feature contract.");
+            JSONObject detail = error.getJSONObject("error");
+            detail.put("type", "invalid_request_error");
+            if (config.protocol() != MockerProtocol.ANTHROPIC_MESSAGES) detail.put("code", "invalid_value");
+            detail.put("param", feature.errorParam());
+            return json(HttpStatus.BAD_REQUEST, error);
+        }
+        MockCompletionPlan plan = planner.planFeature(config, body, feature);
+        if (!plan.firstTokenError() && !plan.completionError()) featureFixture.remember(feature, "resp_" + plan.id());
+        return render(config, request, renderer, plan, receivedNanos);
+    }
     private ResponseEntity<StreamingResponseBody> render(ModelMockerConfig config, HttpServletRequest request,
             MockProtocolRenderer renderer, MockCompletionPlan plan, long receivedNanos) {
         long plannedNanos = System.nanoTime();

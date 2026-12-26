@@ -24,3 +24,23 @@ docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
 - 合成提示词使用 `tool-fixture:<nonce>` 时，保留 `invalid_tool_result` 旧错误。`tool-fixture-typed:<nonce>` 改用 `invalid_request_error`（OpenAI 的 `code` 为 `invalid_value`），不提供 `param`；`tool-fixture-parameter:<nonce>` 在相同错误上附加具体回填参数路径。Messages 的 `param` 仅为实验扩展，不属于 Anthropic 的标准错误字段。
 - 对照应使用同一合成 nonce、同一错误回填，并分别记录直连 Mock 和经 AGIOne 的 HTTP 状态、错误码、公开参数。错误回填在 SSE 握手前拒绝时，应记录实际 JSON 错误，不能假设响应已进入 SSE。
 - Responses 专用夹具开启 `stream: true` 后，按 `sequence_number` 校验顺序，使用 `output_index` 和 item ID 核对调用及文本的 `response.output_item.done`、文本的 `response.content_part.done`，并与 `response.completed` 最终内容对账。结果回填轮不应再出现工具调用。旧压测编号不改变事件数量或格式。
+
+## 四类扩展功能（受控 Mock 阶段）
+
+复用已核对的 `gw-tool-contract` 三条私有直连路由，不改模型元数据。执行前只读核对当前修订、直连模式、上游模型和 Mock origin；使用 `--run` 才发请求。
+
+```bash
+python3 scripts/static-latency/run_feature_contract.py --mock-base-url http://PRIVATE_IP:APP_PORT \
+  --run --report reports/tool-contract/feature-unique.json
+docker logs --since 10m MODEL_TESTER_CONTAINER 2>&1 | \
+  python3 scripts/static-latency/compare_feature_contract_evidence.py reports/tool-contract/feature-unique.json
+```
+
+| 场景 | Mock 验收与限制 |
+|---|---|
+| 结构化输出 | 三协议分别核对请求中的 JSON Schema、返回符合固定 Schema 的合成 JSON；以更改 Schema 的反例验证确实读取配置。不是验证真实模型约束生成。 |
+| 多模态 | 三协议分别传内联 1×1 PNG，对比 MIME 与解码后 SHA-256；反例改变声明的 MIME。日志不存图片原文。不表示图片理解、图像生成、音视频或文档输入已测试。 |
+| 续接 | Responses 分开测 `previous_response_id` 和已预设格式的合成 `conversation` ID：后续请求不携带历史，使用已存状态恢复标记，未知 ID 不得通过。不覆盖真实 `/conversations` 管理端点、跨实例或进程重启。Chat/Messages 只测客户端重发历史。 |
+| 缓存 | 同前缀首轮、重复、改前缀，对照模拟缓存用量；OpenAI 测 `prompt_cache_key`，Messages 测 system 文本块上的 `cache_control: ephemeral`。不证明供应商真实缓存命中、最小长度、TTL 或计费。 |
+
+合成续接状态与缓存键仅写进单实例内存，各自上限 256，5 分钟后过期。`FEATURE_FIXTURE_EVIDENCE` 只记录合成 nonce、判定及特征摘要，不记录 payload、图片原文、任意前缀文本或鉴权头。缺失或无法唯一匹配的上游日志单独记，不当作字段被删除。

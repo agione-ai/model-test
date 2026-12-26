@@ -2,11 +2,13 @@ package com.prophetech.benchmark.mocker.runtime;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.prophetech.benchmark.mocker.fixture.FeatureFixture;
 import com.prophetech.benchmark.mocker.fixture.ToolFixtureContract;
 import com.prophetech.benchmark.mocker.model.ModelMockerConfig;
 import com.prophetech.benchmark.mocker.model.SampledValue;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Component
@@ -29,24 +31,29 @@ public class MockCompletionPlanner {
     }
 
     public MockCompletionPlan plan(ModelMockerConfig config, String requestBodyText) {
-        return plan(config, parseRequestBody(requestBodyText), null);
+        return plan(config, parseRequestBody(requestBodyText), null, null, null);
     }
 
     MockCompletionPlan planFixture(ModelMockerConfig config, JSONObject requestBody, ToolFixtureContract.Decision fixture) {
-        return plan(config, requestBody, fixture);
+        return plan(config, requestBody, fixture.sample(), fixture.text(), null);
     }
 
-    private MockCompletionPlan plan(ModelMockerConfig config, JSONObject requestBody, ToolFixtureContract.Decision fixture) {
+    MockCompletionPlan planFeature(ModelMockerConfig config, JSONObject requestBody, FeatureFixture.Decision feature) {
+        return plan(config, requestBody, new MockerSample("feature-contract", config.protocol().name(),
+                List.of(feature.text()), List.of()), feature.text(), feature.usage());
+    }
+
+    private MockCompletionPlan plan(ModelMockerConfig config, JSONObject requestBody, MockerSample fixtureSample,
+            String fixtureText, TokenUsage fixtureUsage) {
         SampledValue firstToken = sampler.sample(config.firstTokenLatency());
         SampledValue completion = sampler.sample(config.completionLatency());
         SampledValue outputTokens = sampler.sample(config.outputTokens());
-        MockerSample sample = fixture == null ? sampleRepository.load(config.samplePath()) : fixture.sample();
+        MockerSample sample = fixtureSample == null ? sampleRepository.load(config.samplePath()) : fixtureSample;
         int inputTokens = tokenEstimator.estimateInputTokens(requestBody);
         int cacheTokens = tokenEstimator.estimateCacheTokens(requestBody, inputTokens);
         int plannedOutputTokens = Math.max(1, Math.toIntExact(Math.min(Integer.MAX_VALUE, outputTokens.value())));
-        String outputText = fixture == null ? textGenerator.generate(sample, plannedOutputTokens) : fixture.text();
-        boolean includeToolCalls = fixture == null
-                ? requestBody.containsKey("tools") && !sample.safeToolCalls().isEmpty() : fixture.callsTool();
+        String outputText = fixtureText == null ? textGenerator.generate(sample, plannedOutputTokens) : fixtureText;
+        boolean includeToolCalls = (fixtureSample != null || requestBody.containsKey("tools")) && !sample.safeToolCalls().isEmpty();
         int contentChunkCount = contentChunkCount(config, firstToken.value(), completion.value(), plannedOutputTokens);
 
         return new MockCompletionPlan(
@@ -56,7 +63,7 @@ public class MockCompletionPlanner {
                 requestBody,
                 sample,
                 outputText,
-                new TokenUsage(inputTokens, cacheTokens, plannedOutputTokens),
+                fixtureUsage == null ? new TokenUsage(inputTokens, cacheTokens, plannedOutputTokens) : fixtureUsage,
                 firstToken.value(),
                 Math.max(completion.value(), firstToken.value()),
                 firstToken.error(),

@@ -47,7 +47,7 @@ final class ProtocolJson {
     static JSONObject anthropicUsage(TokenUsage usage) {
         JSONObject root = new JSONObject();
         root.put("input_tokens", usage.uncachedInputTokens());
-        root.put("cache_creation_input_tokens", 0);
+        root.put("cache_creation_input_tokens", usage.cacheCreationTokens());
         root.put("cache_read_input_tokens", usage.cacheTokens());
         root.put("output_tokens", usage.outputTokens());
         return root;
