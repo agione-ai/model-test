@@ -1,6 +1,6 @@
 # 场景 3：AGIOne 网关静态耗时及占比评估手册（方案 B）
 
-本测试套件位于 [`scripts/static-latency/`](../scripts/static-latency/)，**与[场景 2 聚合模型测试](model-tester-runbook.md)（`scripts/aggregate-fixtures/`、`91001`–`91005`）完全独立**，使用独立编号段 `92xxx`、独立 AGIOne 命名空间（默认 `gw-static`）与独立报告目录（默认 `reports/static-latency/`）。
+本测试套件位于 [`scripts/static-latency/`](../scripts/static-latency/)，**与[场景 2：AGIOne 网关平台聚合模型测试](model-tester-runbook.md)（`scripts/aggregate-fixtures/`、`91001`–`91005`）完全独立**，使用独立编号段 `92xxx`、独立 AGIOne 命名空间（默认 `gw-static`）与独立报告目录（默认 `reports/static-latency/`）。
 
 ---
 
