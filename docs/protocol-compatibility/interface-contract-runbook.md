@@ -31,9 +31,10 @@ bash scripts/static-latency/run_interface_contract.sh --run http://PRIVATE_IP:AP
 
 输出 `report.html`、`report.json` 和脱敏双方证据。只有直连基线有效时，才将网关额外变化判为“接口差异”；缺少任何一方的必要证据标为“未验证”。退出非零时仍生成报告，不把已知差异改判为通过。仅验证已选用例在相同 Mock 上的兼容性；如果要给真实路线下同样结论，需另做获准的真实上游直连/网关对照。
 
-## 现行判定口径（interface-acceptance-v2）
+## 现行判定口径（interface-acceptance-v3）
 
 - 通用文本请求拒绝的对客预期是 `400 provider_invalid_request`，不再用过往 502 作基线；Header、SSE 握手前拒绝等断言不变。
-- 请求省略 `stream`，且客户端实际收到正常非流式 JSON 时，网关出站将它补为布尔 `false` 单列“已观测（不阻断）”。显式传入的值、异常流式响应不放宽。
+- 请求省略 `stream`，且客户端实际收到正常非流式 JSON 时，网关出站将它补为布尔 `false` 是设计行为，不计差异，也不单列观测；原始上游收包证据仍保留。显式传入的值或异常流式响应不放宽。
 - 已有兼容探针中的 Chat `parallel_tool_calls: null` 和两版 Messages `temperature: null`，若出站只省略该字段，也单列观测。这不是声明协议支持这些形态，不放宽 Responses 或其他已要求保留的显式空值，也不允许将 null 改写成其他值。
 - 只有收包证据和其余断言有效才可以进入观测；任何错误参数路径缺失、SSE 原生终态被改写等仍保留“接口差异”，不会因同一用例包含观测而被抵消。旧报告按原口径保留，不覆盖。
+- 仅调整口径时，可将旧跑测目录的证据文件复制到新目录（不复制旧 `report.*`），执行 `python3 scripts/static-latency/render_interface_contract_report.py NEW_REPORT_DIR --reclassified`；报告会注明未重新发包。

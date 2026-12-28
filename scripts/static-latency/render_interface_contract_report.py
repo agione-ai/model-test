@@ -155,8 +155,10 @@ def write_report(path, report):
         out.write(f'<p>执行档：{enc(report["profile"])}。验收口径：{enc(report["acceptancePolicy"])}。'
                   f'选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。'
                   '本轮仅为 Mock 上游，不证明生产模型或权限。</p>')
-        out.write('<p>通用文本请求拒绝按 400 / provider_invalid_request 判定。未传 stream 补 false，以及已列入兼容探针的非标准显式 null 省略，'
-                  '只在收包和其他断言有效时单列观测。错误参数路径与 SSE 终态仍严格对照。</p>')
+        if report.get('reclassified'):
+            out.write(f'<p>本报告按新口径复算既有证据（原始跑测开始：{enc(report["startedAt"])}），没有重新发包。</p>')
+        out.write('<p>通用文本请求拒绝按 400 / provider_invalid_request 判定。省略 stream 时补 false 属于设计行为，不计差异或观测；'
+                  '已列入兼容探针的非标准显式 null 省略仍单列观测。错误参数路径与 SSE 终态仍严格对照。</p>')
         if report.get('coverage'):
             out.write('<p><a href="coverage.json">旧版逐条覆盖映射</a>：' + enc(report['coverage']) + '。旧记录数和本轮配对数不能直接相加。</p>')
         for family in GROUPS:
@@ -178,6 +180,7 @@ def write_report(path, report):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('directory', type=Path)
+    p.add_argument('--reclassified', action='store_true', help='标记本报告是对既有证据的离线复算。')
     args = p.parse_args()
     root = args.directory
     session = read(root / 'session.json')
@@ -198,6 +201,7 @@ def main():
     if missing:
         raise ValueError(f'Complete profile missing {len(missing)} historical coverage mappings.')
     report = {'startedAt': session['startedAt'], 'scope': session['scope'], 'profile': profile, 'acceptancePolicy': POLICY,
+              'reclassified': args.reclassified,
               'targets': session['targets'], 'thinkingTargets': session['thinkingTargets'],
               'coverage': Counter(r['disposition'] for r in coverage),
               'selectedCapabilities': selected, 'excluded': [*(r for r in EXCLUDED if profile != 'full' or r != '非代表性参数组合和并发压测'),

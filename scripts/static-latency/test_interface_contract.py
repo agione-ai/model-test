@@ -23,7 +23,7 @@ class InterfaceContractTest(unittest.TestCase):
         case['gateway']['error']['code'] = 'model_unavailable'
         self.assertEqual('fail', contract(True)['gateway/response/error/code'])
 
-    def test_gateway_observation_requires_actual_omission_and_boolean_false(self):
+    def test_designed_stream_default_is_ignored_only_when_omitted_and_boolean_false(self):
         raw = {'entry': 'gateway', 'http': 200, 'contentType': 'application/json', 'expected': {'stream': '[absent]'}}
         def evaluate_shape(check):
             result = {'status': 'fail', 'checks': [check], 'observations': []}
@@ -31,11 +31,20 @@ class InterfaceContractTest(unittest.TestCase):
             return result
         change = {'path': 'mock/1/stream', 'expected': '[absent]', 'actual': False}
         result = evaluate_shape(change)
-        self.assertEqual('observed', result['status'])
-        self.assertEqual('omitted_stream_defaults_to_non_stream', result['observations'][0]['rule'])
+        self.assertEqual('pass', result['status'])
+        self.assertEqual([], result['observations'])
         for actual in (0, 'false', True, None):
             self.assertEqual('fail', evaluate_shape({**change, 'actual': actual})['status'])
         self.assertEqual('fail', evaluate_shape({**change, 'path': 'mock/1/nested.stream'})['status'])
+        for update in ({'entry': 'direct'}, {'expected': {'stream': True}}, {'contentType': 'text/event-stream'}):
+            original = {'status': 'fail', 'checks': [change], 'observations': []}
+            observe_request_shapes({**raw, **update}, original)
+            self.assertEqual('fail', original['status'])
+        missing_path = {'path': 'response/error/param', 'expected': 'temperature', 'actual': None}
+        mixed = {'status': 'fail', 'checks': [change, missing_path], 'observations': []}
+        observe_request_shapes(raw, mixed)
+        self.assertEqual('fail', mixed['status'])
+        self.assertEqual([missing_path], mixed['checks'])
 
     def test_nonstandard_null_observation_does_not_mask_response_differences(self):
         raw = {'legacy': True, 'entry': 'gateway', 'http': 200, 'protocol': 'chat', 'sent': {'parallel_tool_calls': None},
