@@ -132,6 +132,26 @@ def missing_mappings(coverage, rows):
             and (r['targetCaseId'] not in ids if 'targetCaseId' in r else (r['protocol'], r['version'], r['targetCase']) not in named)]
 
 
+def write_summary(out, grouped):
+    """统一显示分类及合计，明细区不再重复统计。"""
+    total = Counter()
+
+    def cells(count):
+        return ''.join(f'<td class="{status if count[status] else "zero"}">{count[status]}</td>' for status in LABELS)
+
+    out.write('<section aria-labelledby="test-summary"><h2 id="test-summary">测试汇总</h2>'
+              '<div class="scroll"><table class="test-summary" aria-labelledby="test-summary">'
+              '<thead><tr><th scope="col">分类</th>'
+              + ''.join(f'<th scope="col">{escape(label)}</th>' for label in LABELS.values())
+              + '</tr></thead><tbody>')
+    for family, cases in grouped.items():
+        count = Counter(r['status'] for r in cases)
+        total.update(count)
+        out.write(f'<tr><th scope="row"><a href="#{family}">{family}</a></th>{cells(count)}</tr>')
+    out.write(f'</tbody><tfoot><tr><th scope="row">合计（{sum(total.values())}）</th>{cells(total)}'
+              '</tr></tfoot></table></div></section>')
+
+
 def write_report(path, report):
     def enc(value):
         return escape(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
@@ -150,31 +170,40 @@ def write_report(path, report):
         return '<pre>' + enc({k: row[k] for k in keys if row.get(k)}) + '</pre>'
 
     with path.open('x', encoding='utf-8') as out:
-        out.write('''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>场景 3 · 接口兼容性对照</title><style>body{font:15px system-ui;color:#192638;background:#f7f9fc;margin:2rem}table{border-collapse:collapse;background:white;width:100%}th,td{padding:.55rem;border:1px solid #dce4ee;vertical-align:top;text-align:left}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}.fail{color:#a42432}.pass{color:#156339}.unverified{color:#84500f}summary{cursor:pointer}</style></head><body><h1>场景 3 · AGIOne 接口兼容性对照</h1><p>同协议、同一隔离 Mock：每行比较直连与经网关。仅允许必要的凭据替换、请求 ID 重建、模型路由别名等预期变换；不比较合成 nonce 字面值。未使用能力和非接口事项不计失败。</p>''')
-        out.write('<p><strong>' + enc(' · '.join(f'{LABELS[k]} {report["counts"].get(k, 0)}' for k in LABELS)) + '</strong></p>')
-        out.write(f'<p>执行档：{enc(report["profile"])}。验收口径：{enc(report["acceptancePolicy"])}。'
-                  f'选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。'
-                  '本轮仅为 Mock 上游，不证明生产模型或权限。</p>')
-        if report.get('reclassified'):
-            out.write(f'<p>本报告按新口径复算既有证据（原始跑测开始：{enc(report["startedAt"])}），没有重新发包。</p>')
-        out.write('<p>通用文本请求拒绝按 400 / provider_invalid_request 判定。省略 stream 时补 false 属于设计行为，不计差异或观测；'
-                  '已列入兼容探针的非标准显式 null 省略仍单列观测。错误参数路径与 SSE 终态仍严格对照。</p>')
-        if report.get('coverage'):
-            out.write('<p><a href="coverage.json">旧版逐条覆盖映射</a>：' + enc(report['coverage']) + '。旧记录数和本轮配对数不能直接相加。</p>')
-        for family in GROUPS:
-            cases = [r for r in report['cases'] if r['group'] == family]
-            if not cases:
-                continue
-            count = Counter(r['status'] for r in cases)
-            out.write(f'<h2>{enc(family)}</h2><p>{enc(" · ".join(f"{LABELS[k]} {count[k]}" for k in LABELS))}</p>')
-            out.write('<div class="scroll"><table><thead><tr><th>协议 / 版本</th><th>用例</th><th>直连</th><th>网关</th><th>判定与证据</th></tr></thead><tbody>')
+        out.write('''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>场景 3 · 接口兼容性对照</title><style>
+body{font:15px system-ui;color:#192638;background:#f7f9fc;margin:2rem}
+table{border-collapse:collapse;background:white;width:100%}th,td{padding:.55rem;border:1px solid #dce4ee;vertical-align:top;text-align:left}
+code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}
+.fail{color:#a42432}.pass{color:#156339}.unverified,.observed{color:#84500f}.zero{color:#536478}summary{cursor:pointer}
+.test-summary{min-width:28rem}.test-summary td,.test-summary thead th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.test-summary thead,.test-summary tfoot{background:#edf2f8}.test-summary tfoot{font-weight:700}
+.case-details{min-width:38rem}.case-details thead th{white-space:nowrap}.case-details td:last-child{min-width:7em}
+.report-notes{margin-top:2rem}@media(max-width:600px){body{margin:1rem}}
+</style></head><body><h1>场景 3 · AGIOne 接口兼容性对照</h1>''')
+        grouped = defaultdict(list)
+        for row in report['cases']:
+            grouped[row['group']].append(row)
+        grouped = {family: grouped[family] for family in GROUPS if grouped[family]}
+        write_summary(out, grouped)
+        for family, cases in grouped.items():
+            out.write(f'<h2 id="{family}">{family}</h2>')
+            out.write('<div class="scroll"><table class="case-details"><thead><tr><th>协议 / 版本</th><th>用例</th>'
+                      '<th>直连</th><th>网关</th><th>判定与证据</th></tr></thead><tbody>')
             for r in cases:
                 p = f'{r["protocol"] or "—"} {r["version"] or ""}'
                 suite = SUITES.get(r['suite'], r['suite'])
                 out.write(f'<tr><td>{enc(p)}</td><td>{enc(suite)} / {enc(r["case"])}</td><td>{request(r["direct"])}</td><td>{request(r["gateway"])}</td>'
                           f'<td><strong class="{r["status"]}">{LABELS[r["status"]]}</strong><details><summary>对照证据</summary>直连{detail(r["direct"])}网关{detail(r["gateway"])}</details></td></tr>')
             out.write('</tbody></table></div>')
-        out.write('<h2>不在本轮范围</h2><p>' + enc('；'.join(report['excluded'])) + '</p></body></html>\n')
+        out.write('<details class="report-notes"><summary>报告说明</summary>'
+                  f'<p>同协议、同一隔离 Mock。执行档：{enc(report["profile"])}；验收口径：{enc(report["acceptancePolicy"])}；'
+                  f'选测能力：{enc("、".join(report["selectedCapabilities"]) or "无")}。不证明真实模型能力或权限。</p>')
+        if report.get('reclassified'):
+            out.write(f'<p>复算既有证据，未重新发包。原始跑测开始：{enc(report["startedAt"])}。</p>')
+        if report.get('coverage'):
+            out.write('<p><a href="coverage.json">旧版逐条覆盖映射</a></p>')
+        out.write('<p>不在本轮范围：' + enc('；'.join(report['excluded'])) + '</p></details></body></html>\n')
 
 
 def main():

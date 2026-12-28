@@ -1,7 +1,9 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from render_interface_contract_report import aggregate, body_pairs
+from render_interface_contract_report import aggregate, body_pairs, write_report
 from slbench.header_fixture_probe import evaluate, headers_for, probe
 from slbench.interface_acceptance import observe_request_shapes
 from slbench.interface_profile import HEADER_SCENARIOS, representative
@@ -10,6 +12,28 @@ from slbench.tool_fixture_provision import SPECS
 
 
 class InterfaceContractTest(unittest.TestCase):
+    def test_html_top_contains_only_summary_and_links_to_category_details(self):
+        cases = [aggregate(group, 'chat', None, 'one', {'direct': {'status': 'pass'}, 'gateway': {'status': status}})
+                 for group, status in (('headers', 'pass'), ('parameters', 'observed'), ('features', 'fail'))]
+        report = {'cases': cases, 'profile': 'full', 'acceptancePolicy': 'fixture-policy', 'selectedCapabilities': ['tools'],
+                  'reclassified': True, 'startedAt': '2026-12-26T14:46:23Z', 'coverage': {'retained': 155}, 'excluded': ['fixture']}
+        with TemporaryDirectory() as work:
+            path = Path(work) / 'report.html'
+            write_report(path, report)
+            page = path.read_text(encoding='utf-8')
+        top, details = page.split('<h2 id="headers">', 1)
+        self.assertIn('测试汇总', top)
+        for section, class_name in (('headers', 'pass'), ('parameters', 'observed'), ('features', 'fail')):
+            self.assertIn(f'href="#{section}"', top)
+            self.assertIn(f'<td class="{class_name}">1</td>', top)
+        self.assertIn('合计（3）', top)
+        self.assertNotIn('coverage.json', top)
+        self.assertNotIn('fixture-policy', top)
+        self.assertIn('对照证据', details)
+        self.assertIn('未重新发包', details)
+        self.assertIn('href="coverage.json"', details)
+        self.assertNotIn('retained', details)
+
     def test_text_rejection_current_policy_accepts_only_400_and_public_code(self):
         case = {'protocol': 'chat', 'version': None, 'scenario': 'reject'}
         for side in ('direct', 'gateway'):
