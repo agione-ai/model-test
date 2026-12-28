@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""场景 3 P0–P2 增量：复用只读基线路由，另可提交新的配置变体等待审核。"""
+"""场景 1 P0–P2 增量：复用只读基线路由，另可提交新的配置变体等待审核。"""
 import argparse
 import json
 import os

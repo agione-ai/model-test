@@ -1,4 +1,4 @@
-"""场景 3 增量矩阵；所有媒体、工具和会话标记均为合成数据。"""
+"""接口兼容性增量矩阵；所有媒体、工具和会话标记均为合成数据。"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

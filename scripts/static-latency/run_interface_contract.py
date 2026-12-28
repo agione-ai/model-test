@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""场景 3：同协议、同一 Mock 的直连/AGIOne 接口对照，不发布、不改路由。"""
+"""场景 1：同协议、同一 Mock 的直连/AGIOne 接口对照，不发布、不改路由。"""
 import argparse
 from datetime import datetime, timezone
 import json

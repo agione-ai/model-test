@@ -22,6 +22,8 @@ class InterfaceContractTest(unittest.TestCase):
             write_report(path, report)
             page = path.read_text(encoding='utf-8')
         top, details = page.split('<h2 id="headers">', 1)
+        self.assertIn('<title>场景 1 · 接口兼容性对照</title>', top)
+        self.assertIn('<h1>场景 1 · AGIOne 接口兼容性对照</h1>', top)
         self.assertIn('测试汇总', top)
         for section, class_name in (('headers', 'pass'), ('parameters', 'observed'), ('features', 'fail')):
             self.assertIn(f'href="#{section}"', top)

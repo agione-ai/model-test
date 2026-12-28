@@ -207,7 +207,7 @@ def write_html(path, rows, choice_retest=False, headers_only=False, expanded=Fal
         out.write('''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>AGIOne 三协议兼容性回归</title><style>body{font:15px system-ui;margin:2rem;color:#192638;background:#f6f8fb}table{border-collapse:collapse;width:100%;background:white}td,th{padding:.5rem;border:1px solid #dbe3ed;text-align:left;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.fail,.blocked{color:#a41425}.pass{color:#176546}summary{cursor:pointer}.scroll{overflow-x:auto}</style>''')
         if expanded:
-            out.write('<h1>AGIOne 场景 3 · P0–P2 增量回归</h1><p>配置回读、网关发包、Mock 取证与对客结果独立判定。'
+            out.write('<h1>AGIOne 场景 1 · P0–P2 增量回归</h1><p>配置回读、网关发包、Mock 取证与对客结果独立判定。'
                       '发布不自动审核；合成工具和媒体不代表真实模型执行能力。'
                       '范围以表格为准；不重测 prompt_cache_key、store 或 T079。</p>')
         elif headers_only:

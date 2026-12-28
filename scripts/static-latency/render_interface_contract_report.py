@@ -171,7 +171,7 @@ def write_report(path, report):
 
     with path.open('x', encoding='utf-8') as out:
         out.write('''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>场景 3 · 接口兼容性对照</title><style>
+<title>场景 1 · 接口兼容性对照</title><style>
 body{font:15px system-ui;color:#192638;background:#f7f9fc;margin:2rem}
 table{border-collapse:collapse;background:white;width:100%}th,td{padding:.55rem;border:1px solid #dce4ee;vertical-align:top;text-align:left}
 code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}
@@ -180,7 +180,7 @@ code,pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}
 .test-summary thead,.test-summary tfoot{background:#edf2f8}.test-summary tfoot{font-weight:700}
 .case-details{min-width:38rem}.case-details thead th{white-space:nowrap}.case-details td:last-child{min-width:7em}
 .report-notes{margin-top:2rem}@media(max-width:600px){body{margin:1rem}}
-</style></head><body><h1>场景 3 · AGIOne 接口兼容性对照</h1>''')
+</style></head><body><h1>场景 1 · AGIOne 接口兼容性对照</h1>''')
         grouped = defaultdict(list)
         for row in report['cases']:
             grouped[row['group']].append(row)

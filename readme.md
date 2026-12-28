@@ -6,9 +6,9 @@
 
 | 测试场景 | 入口 |
 |---|---|
-| 聚合模型测试 | [五种路由策略、测试数据初始化与跑测](docs/model-tester-runbook.md) |
-| AGIOne 网关平台耗时压测 | [直连与网关对照、并发压测与耗时报告](docs/static-latency-benchmark.md) |
-| AGIOne 网关平台参数兼容性测试 | [三协议输入、输出与 Header 对照](docs/protocol-compatibility/interface-contract-runbook.md) |
+| 场景 1：AGIOne 网关平台参数兼容性测试 | [三协议输入、输出与 Header 对照](docs/protocol-compatibility/interface-contract-runbook.md) |
+| 场景 2：聚合模型测试 | [五种路由策略、测试数据初始化与跑测](docs/model-tester-runbook.md) |
+| 场景 3：AGIOne 网关平台耗时压测 | [直连与网关对照、并发压测与耗时报告](docs/static-latency-benchmark.md) |
 
 [三类测试对照总览](docs/agione-test-suites.md) · [Model Mocker 接入参考](docs/model-mocker.md)
 

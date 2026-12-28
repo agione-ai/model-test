@@ -1,4 +1,4 @@
-"""场景 3 接口验收主线：同一协议、同一上游、只执行获选能力。"""
+"""接口验收主线：同一协议、同一上游、只执行获选能力。"""
 from uuid import uuid4
 
 from .closure_cases import reasoning_probe, versions

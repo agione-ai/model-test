@@ -4,11 +4,19 @@
 
 | 场景 | 要回答的问题 | 测试夹具 | 执行与报告现状 |
 |---|---|---|---|
-| 1. 聚合模型测试 | 请求是否按照指定策略命中正确的子模型？故障发生后是否按预期转移或恢复？ | `91001`–`91005`，独立聚合测试命名空间 | 有初始化、完整五策略执行和自动 Excel/JSON 报告，可串联。 |
-| 2. AGIOne 网关平台耗时压测 | 同样的 Mock 请求走网关后，首包、总耗时和流式帧间隔增加多少？并发上升后尾延迟和吞吐如何变化？ | `92xxx`，默认命名空间 `gw-static` | 有初始化、直连/网关压测、三方观测对账和自动 HTML/Excel/JSON 报告，可串联。 |
-| 3. AGIOne 网关平台参数兼容性测试 | 客户端请求到达上游时哪些字段保留、改写或缺失？成功与失败是否符合协议？ | `93001`–`93003`，命名空间 `gw-tool-contract` | 同协议直连/网关核心用例与可选能力对照，生成 HTML 与逐项证据。 |
+| 1. AGIOne 网关平台参数兼容性测试 | 客户端请求到达上游时哪些字段保留、改写或缺失？成功与失败是否符合协议？ | `93001`–`93003`，命名空间 `gw-tool-contract` | 同协议直连/网关核心用例与可选能力对照，生成 HTML 与逐项证据。 |
+| 2. 聚合模型测试 | 请求是否按照指定策略命中正确的子模型？故障发生后是否按预期转移或恢复？ | `91001`–`91005`，独立聚合测试命名空间 | 有初始化、完整五策略执行和自动 Excel/JSON 报告，可串联。 |
+| 3. AGIOne 网关平台耗时压测 | 同样的 Mock 请求走网关后，首包、总耗时和流式帧间隔增加多少？并发上升后尾延迟和吞吐如何变化？ | `92xxx`，默认命名空间 `gw-static` | 有初始化、直连/网关压测、三方观测对账和自动 HTML/Excel/JSON 报告，可串联。 |
 
-## 1. 聚合模型测试
+## 1. AGIOne 网关平台参数兼容性测试
+
+- **验收主线**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages；对照同一 Mock 的直连与网关请求体、响应体和双向 Header，覆盖 JSON/SSE、错误定位与截断终态。
+- **按使用选测**：工具调用与回填、思考模式、结构化输出、内联 PNG。未选择的能力，以及发布审核、缓存专项、真实权限、后台资源、聚合和跨协议转换，不计入本次接口验收。
+- **档位和入口**：[一键接口对照](../scripts/static-latency/run_interface_contract.sh)默认执行核心档；`--profile full` 补齐旧参数、错误和内容边界，在 HTML 中合并分栏显示，并生成逐条覆盖映射。详见[运行手册](protocol-compatibility/interface-contract-runbook.md)及[历史专项](protocol-compatibility/tool-contract-runbook.md)。
+
+**产物**：`reports/tool-contract/<run-id>/report.html` 和 `report.json`。按直连与网关逐用例配对，保留请求 ID 或 nonce；Mock 结果不代替真实模型认证。
+
+## 2. 聚合模型测试
 
 - **覆盖**：价格优先、成功率优先、体验优先、加权随机、轮巡。成功率故障对照和体验优先预热是显式专项，不把普通冒烟当作专项通过。
 - **判定**：结合策略规则判断实际命中分布、次序或故障转移；对照网关结果与 AGIOne Provider 调用记录中的实际子模型。不是只统计 HTTP 成功率。
@@ -26,7 +34,7 @@ python3 scripts/aggregate-fixtures/run_aggregate_strategy_test.py \
 
 **产物**：`reports/<run-id>/report.xlsx` 和 `report.json`；包括策略结论、样本数、命中子模型、调用对账与失败记录。
 
-## 2. AGIOne 网关平台耗时压测
+## 3. AGIOne 网关平台耗时压测
 
 - **覆盖**：固定延时 Mock，直连与经网关对照；覆盖非流式、SSE、长短报文、帧数、并发阶梯。`quick/core/full` 按各自配置运行，三者覆盖范围不同。
 - **判定**：分别看首包/首内容耗时、端到端耗时、流式帧间隔、P50/P99、吞吐及成功率；对照客户端、Mock `Server-Timing` 和 AGIOne 调用观测。直连与网关的差值包含路径差异，扣除 RTT 是估算，不等于实测网关纯 CPU 耗时，也不等于真实模型速度。
@@ -39,14 +47,6 @@ python3 scripts/static-latency/run_static_latency_test.py \
 ```
 
 **产物**：`reports/static-latency/<run-id>/report.html`、`report.xlsx` 和 `report.json`；包括各并发档位、直连与网关对比、耗时分位数和对账信息。
-
-## 3. AGIOne 网关平台参数兼容性测试
-
-- **验收主线**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages；对照同一 Mock 的直连与网关请求体、响应体和双向 Header，覆盖 JSON/SSE、错误定位与截断终态。
-- **按使用选测**：工具调用与回填、思考模式、结构化输出、内联 PNG。未选择的能力，以及发布审核、缓存专项、真实权限、后台资源、聚合和跨协议转换，不计入本次接口验收。
-- **档位和入口**：[一键接口对照](../scripts/static-latency/run_interface_contract.sh)默认执行核心档；`--profile full` 补齐旧参数、错误和内容边界，在 HTML 中合并分栏显示，并生成逐条覆盖映射。详见[运行手册](protocol-compatibility/interface-contract-runbook.md)及[历史专项](protocol-compatibility/tool-contract-runbook.md)。
-
-**产物**：`reports/tool-contract/<run-id>/report.html` 和 `report.json`。按直连与网关逐用例配对，保留请求 ID 或 nonce；Mock 结果不代替真实模型认证。
 
 ## 使用时的通用边界
 
